@@ -263,6 +263,7 @@ namespace NexusM
             storage.Save();
             Storage reopened = new Storage(storage.Root);
             Expect(!Data.Map(reopened.Mods[0]).ContainsKey("lastDownloadedAt"), "A future download date without file history was kept.");
+            Expect(Data.Bool(reopened.Mods[0], "needsReview"), "An update hidden by a future download date stayed marked as downloaded.");
             Expect(Data.Num(reopened.Mods[1], "lastDownloadedAt") == 1787000000L, "A future download date was not replaced by the newest recorded file download.");
             Expect(!Data.Bool(reopened.Mods[1], "needsReview"), "Review state was not recomputed from the repaired date.");
             Expect(Data.Num(reopened.Mods[2], "lastDownloadedAt") == 1790000000L, "A valid download date was changed.");

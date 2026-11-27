@@ -105,9 +105,9 @@ namespace NexusM
                 var mod = entry as Dictionary<string, object>;
                 if (mod == null || Data.Num(mod, "lastDownloadedAt") <= limit) continue;
                 long fallback; recorded.TryGetValue(Data.Str(mod, "gameDomain").ToLowerInvariant() + ":" + Data.Num(mod, "modId"), out fallback);
-                // Without a fallback, keep the review flag until the next refresh supplies Nexus's date.
-                if (fallback <= 0) { mod.Remove("lastDownloadedAt"); continue; }
-                mod["lastDownloadedAt"] = fallback;
+                // The future date hid every update, so recompute the flag; the next refresh
+                // replaces a cleared date with Nexus's own record of the download.
+                if (fallback > 0) mod["lastDownloadedAt"] = fallback; else mod.Remove("lastDownloadedAt");
                 mod["needsReview"] = Data.Num(mod, "updatedAt") > Math.Max(fallback, Data.Num(mod, "reviewedAt"));
             }
         }
