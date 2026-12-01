@@ -1199,6 +1199,26 @@
           }
         }finally{window.NexusM.setState(fixture);}
       });
+      await check('transfer progress updates only the affected card and snapshots restore its values',()=>{
+        const active={id:'transfer-tick',status:'downloading',name:'Active archive',bytes:0,total:4096};
+        const events=Array.from({length:5},(_,i)=>({time:1792500000+i,code:'FIXTURE',message:'Download event '+i}));
+        const downloads=[active,...Array.from({length:250},(_,i)=>({id:'completed-tick-'+i,status:'completed',name:'Saved archive '+i,events}))];
+        try{
+          window.NexusM.setState({downloads});
+          const other=$('[data-download-id="completed-tick-0"]'),log=$('.download-log',other),summary=$('summary',log);
+          log.open=true;summary.focus();
+          const observer=new MutationObserver(()=>{});
+          observer.observe(other,{childList:true,subtree:true,attributes:true});
+          const start=performance.now();
+          for(let i=1;i<=16;i++)window.NexusM.receive({event:'downloadProgress',data:{id:active.id,bytes:i*128,total:4096,speed:512}});
+          report.checks.push({test:'Download progress timings',passed:true,metrics:{savedArchives:250,updates:16,updateMs:Math.round((performance.now()-start)*10)/10}});
+          const mutations=observer.takeRecords();observer.disconnect();
+          expect(!mutations.length&&document.activeElement===summary&&log.open,'Transfer ticks must leave other cards, open logs, and focus untouched.');
+          expect($('[role="progressbar"]').getAttribute('aria-valuenow')==='50'&&$('.download-meta').textContent.includes('512 B/s'),'Transfer ticks must refresh the active card’s percentage and speed.');
+          window.NexusM.setState({downloads});
+          expect($('[role="progressbar"]').getAttribute('aria-valuenow')==='0'&&!$('.download-meta').textContent.includes('/s'),'Authoritative snapshots must replace previous byte and speed values.');
+        }finally{window.NexusM.setState(fixture);}
+      });
       await check('authorization preparation and user attention have distinct statuses',()=>{
         window.NexusM.setState({downloads:[{id:'preparing-fixture',gameDomain:'game1',name:'Preparing archive',status:'waiting-authorization',needsUser:false,authorizationMessage:'Waiting for the Nexus countdown.'},{id:'attention-fixture',gameDomain:'game1',name:'Attention archive',status:'waiting-authorization',needsUser:true,authorizationMessage:'Sign in to Nexus to continue.'}]});
         const cards=$$('#downloads-list .download-card');

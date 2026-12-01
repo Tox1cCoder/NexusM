@@ -565,7 +565,9 @@ namespace NexusM
                 string status = Data.Str(row, "status");
                 if (new[] { "completed", "failed", "cancelled", "canceled" }.Contains(status)) row["resumeOnStartup"] = false;
                 if (status != previous || Data.Num(row, "attempt") != attempt) QueueEvent(row, status, status == "retrying" || status == "failed" ? Data.Str(row, "error") : "Download " + status + (Data.Num(row, "attempt") > 0 ? " (attempt " + Data.Num(row, "attempt") + ")." : "."));
-                window.Emit("download", row);
+                if (status == "downloading" && status == previous && Data.Num(row, "attempt") == attempt)
+                    window.Emit("downloadProgress", Data.Obj("id", id, "bytes", row["bytes"], "total", row["total"], "speed", Data.Num(row, "speed")));
+                else window.Emit("download", row);
                 if (status != "downloading" || Data.Now() - lastQueueCheckpoint >= 5) { SaveQueueState(row); lastQueueCheckpoint = Data.Now(); if (status != "downloading") Emit(); }
             });
         }

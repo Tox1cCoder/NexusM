@@ -30,6 +30,8 @@
   let activeDownloadUpdate = null, downloadUpdateBusy = false, checkingDownloadUpdates = false;
   const shownDownloadUpdates = new Set();
   const renderedHtml=new WeakMap();
+  const downloadCards=new Map();
+  const downloadProgressFields=new Set(['id','status','bytes','total','downloadedBytes','totalBytes','receivedBytes','speed','progress']);
   let librarySignature='',gamesSignature='',downloadsSignature='',settingsSignature='';
   let gameNames=new Map(),gameModCounts=new Map(),scopedLibrary=[];
   const dateFormatter=new Intl.DateTimeFormat(undefined,{day:'numeric',month:'short',year:'numeric'});
@@ -62,9 +64,15 @@
     if(msg.event==='download' || msg.event==='downloadProgress') {
       if(msg.data?.downloads) setState(msg.data);
       else if(msg.data?.id){
-        const i=state.downloads.findIndex(d=>String(d.id)===String(msg.data.id));
-        state.downloads=i>=0?state.downloads.map((d,index)=>index===i?{...d,...msg.data}:d):[msg.data,...state.downloads];
-        downloadsSignature=JSON.stringify([state.downloads,state.downloadUpdates,state.settings.resumeDownloadsOnStartup!==false]);
+        const id=String(msg.data.id),i=state.downloads.findIndex(d=>String(d.id)===id);
+        const previous=state.downloads[i],download={...previous,...msg.data};
+        const downloads=state.downloads.slice();
+        if(previous)downloads[i]=download;else downloads.unshift(download);
+        state.downloads=downloads;downloadsSignature=null;
+        const card=downloadCards.get(id);
+        if(msg.event==='downloadProgress'&&card&&previous?.status==='downloading'&&download.status==='downloading'&&Object.keys(msg.data).every(key=>downloadProgressFields.has(key))){
+          renderDownloadTransfer(card,download);return;
+        }
         renderDownloads();renderCounts();refreshFileDownloadFlags();
       }
     }
@@ -374,7 +382,8 @@
     return {gameDomain,modId,name:download.name||'Mod details'};
   }
   function renderDownloads(){
-    const downloads=[...state.downloads],list=$('#downloads-list');
+    const downloads=state.downloads,list=$('#downloads-list');
+    downloadCards.clear();
     $('#clear-downloads-button').disabled=!downloads.some(d=>['completed','failed','cancelled','canceled','interrupted','waiting-authorization','awaiting-authorization','waiting','awaiting_authorization'].includes(d.status));
     if(!downloads.length){
       setElementHtml(list,`<div class="empty-state"><div class="empty-symbol">${icon('download')}</div><h3>No downloads</h3><p>Open a mod in your library and choose the files you want.<br>Your downloads will appear here.</p><div class="empty-actions"><button class="button" data-page="library">Back to my library</button></div></div>`);
@@ -390,21 +399,17 @@
         card=document.createElement('article');card.className='download-card';card.dataset.downloadId=id;
         card.innerHTML='<div class="download-icon"></div><div class="download-info"><h3></h3><div class="download-meta"></div><div class="download-update-slot"></div><div class="download-progress-slot"></div><details class="download-log"><summary>Download log</summary><div class="download-log-content"></div></details></div><span class="download-status"></span><div class="download-actions"></div>';
       }
+      downloadCards.set(id,card);
       cards.delete(id);
       const status=d.status||'queued',done=status==='completed',failed=['failed','cancelled','canceled','interrupted'].includes(status),waiting=['waiting-authorization','awaiting-authorization','waiting','awaiting_authorization'].includes(status);
-      const current=Number(d.bytes??d.downloadedBytes??d.receivedBytes??0),total=Number(d.total??d.totalBytes??0),percent=done?100:Math.max(0,Math.min(100,total?current/total*100:Number(d.progress||0)));
       const labels={queued:'Queued',authorizing:'Authorizing',retrying:'Resuming',downloading:'Downloading',completed:'Downloaded',failed:'Failed',cancelled:'Cancelled',canceled:'Cancelled',interrupted:'Interrupted'};
       const update=done?state.downloadUpdates.find(update=>update.id===d.id):null;
       const attempt=Number(d.attempt),maxAttempts=Number(d.maxAttempts),retryAt=downloadTimestamp(d.retryAt);
       setElementHtml($('.download-icon',card),icon(done?'check':'download'));
       const name=d.name??d.fileName??d.filename??'Mod archive';if($('h3',card).textContent!==String(name))$('h3',card).textContent=name;
-      setElementHtml($('.download-meta',card),`${esc(d.fileName??d.filename??gameName(d.gameDomain))}${total?` · ${bytes(current)} / ${bytes(total)}`:''}${status==='downloading'&&d.speed?` · ${bytes(d.speed)}/s`:''}${Number.isInteger(attempt)&&attempt>0?`<br><span class="download-attempt">Attempt ${attempt}${Number.isInteger(maxAttempts)&&maxAttempts>=attempt?` of ${maxAttempts}`:''}</span>`:''}${status==='retrying'&&retryAt?`<br><span class="download-retry-time" data-retry-at="${retryAt}" title="${esc(date(d.retryAt,true))}"></span>`:''}${['failed','interrupted'].includes(status)&&retryAt?`<br><span class="download-retry-available" data-retry-at="${retryAt}" title="${esc(date(d.retryAt,true))}"></span>`:''}${waiting&&d.authorizationMessage?`<br><span>${esc(d.authorizationMessage)}</span>`:''}${status==='interrupted'&&d.resumeOnStartup?`<br><span class="download-recovery">${state.settings.resumeDownloadsOnStartup!==false?'Saved for recovery when connected.':'Automatic recovery is off. Use Retry to continue this saved download.'}</span>`:''}${d.error?`<br><span class="download-error">${esc(d.error)}</span>`:''}${d.errorCode?`<code class="download-error-code">${esc(d.errorCode)}</code>`:''}`);
+      setElementHtml($('.download-meta',card),`${esc(d.fileName??d.filename??gameName(d.gameDomain))}<span class="download-transfer-meta"></span>${Number.isInteger(attempt)&&attempt>0?`<br><span class="download-attempt">Attempt ${attempt}${Number.isInteger(maxAttempts)&&maxAttempts>=attempt?` of ${maxAttempts}`:''}</span>`:''}${status==='retrying'&&retryAt?`<br><span class="download-retry-time" data-retry-at="${retryAt}" title="${esc(date(d.retryAt,true))}"></span>`:''}${['failed','interrupted'].includes(status)&&retryAt?`<br><span class="download-retry-available" data-retry-at="${retryAt}" title="${esc(date(d.retryAt,true))}"></span>`:''}${waiting&&d.authorizationMessage?`<br><span>${esc(d.authorizationMessage)}</span>`:''}${status==='interrupted'&&d.resumeOnStartup?`<br><span class="download-recovery">${state.settings.resumeDownloadsOnStartup!==false?'Saved for recovery when connected.':'Automatic recovery is off. Use Retry to continue this saved download.'}</span>`:''}${d.error?`<br><span class="download-error">${esc(d.error)}</span>`:''}${d.errorCode?`<code class="download-error-code">${esc(d.errorCode)}</code>`:''}`);
       setElementHtml($('.download-update-slot',card),update?`<div class="download-update-note"><span class="badge update">Update available${update.version?`: ${esc(update.version)}`:''}</span><button class="text-button" data-review-download-update="${esc(d.id)}">Review update</button></div>`:'');
-      const progress=$('.download-progress-slot',card);
-      if(status==='downloading'){
-        if(!progress.firstElementChild)progress.innerHTML='<div class="progress-track" role="progressbar" aria-label="Download progress" aria-valuemin="0" aria-valuemax="100"><span></span></div>';
-        const track=progress.firstElementChild;track.setAttribute('aria-valuenow',String(Math.round(percent)));track.firstElementChild.style.width=`${percent}%`;
-      }else if(progress.firstChild)progress.replaceChildren();
+      renderDownloadTransfer(card,d);
       const label=$('.download-status',card);label.classList.toggle('completed',done);label.textContent=waiting?(d.needsUser?'Nexus needs attention':'Preparing download'):labels[status]||status;
       const retryRestriction=['failed','interrupted'].includes(status)&&retryAt?` data-retry-not-before="${retryAt}" title="Retry available after ${esc(date(d.retryAt,true))}"`:'';
       const detailsButton=done&&downloadMod(d)?`<button class="button small" data-download-details="${esc(id)}">View file details</button>`:'';
@@ -417,6 +422,20 @@
     for(const card of cards.values())card.remove();
     renderRetryTimes();
     renderDownloadControls();
+  }
+  function renderDownloadTransfer(card,download){
+    const current=Number(download.bytes??download.downloadedBytes??download.receivedBytes??0),total=Number(download.total??download.totalBytes??0);
+    const transferring=download.status==='downloading',speed=transferring&&download.speed;
+    const meta=$('.download-transfer-meta',card),text=`${total?` · ${bytes(current)} / ${bytes(total)}`:''}${speed?` · ${bytes(speed)}/s`:''}`;
+    if(meta.textContent!==text)meta.textContent=text;
+    const progress=$('.download-progress-slot',card);
+    if(transferring){
+      const percent=Math.max(0,Math.min(100,total?current/total*100:Number(download.progress||0)));
+      if(!progress.firstElementChild)progress.innerHTML='<div class="progress-track" role="progressbar" aria-label="Download progress" aria-valuemin="0" aria-valuemax="100"><span></span></div>';
+      const track=progress.firstElementChild,rounded=String(Math.round(percent));
+      if(track.getAttribute('aria-valuenow')!==rounded)track.setAttribute('aria-valuenow',rounded);
+      track.firstElementChild.style.width=`${percent}%`;
+    }else if(progress.firstChild)progress.replaceChildren();
   }
   function downloadTimestamp(value){const at=Number(value)>0?timestamp(value):0;return Number.isFinite(at)&&at>0&&at<=8640000000000000?at:0;}
   function renderRetryTimes(){
