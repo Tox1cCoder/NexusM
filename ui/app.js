@@ -970,6 +970,7 @@
     }
     if(detailTab==='changelog'){
       const entries=detail.changelogEntries;
+      const empty=detail.changelogNotice?`<p class="subtle-empty">${esc(detail.changelogNotice)}</p>`:detail.download?'<p class="subtle-empty">No changelog is available for this mod. Check Overview for the author’s notes.</p>':'<p class="subtle-empty">The author hasn’t published a changelog through the API. Check the description and the mod page for release notes or pinned instructions.</p><button class="button small" data-open-mod="true">Open on Nexus '+icon('arrow')+'</button>';
       const noteHtml=(note,tag)=>{
         const html=richText(note.source),attributes=note.instruction?' class="changelog-installation-note" tabindex="-1"':'';
         // A note written as a Markdown bullet list joins the release's own list
@@ -983,7 +984,7 @@
       el.innerHTML=entries.length?entries.map(entry=>{
         const saved=entry===detail.downloadedRelease;
         return `<article class="changelog-entry${entry.notes.some(note=>note.instruction)?' changelog-entry-warning':''}${saved?' changelog-entry-downloaded':''}"${saved?' tabindex="-1" aria-labelledby="downloaded-release-heading"':''}><h3${saved?' id="downloaded-release-heading"':''}>Version ${esc(entry.version)}${saved?'<span class="badge current">Downloaded version</span>':''}</h3><div class="rich-text">${entry.listed?`<ul>${entry.notes.map(note=>noteHtml(note,'li')).join('')}</ul>`:entry.notes.map(note=>noteHtml(note,'div')).join('')}</div></article>`;
-      }).join(''):detail.download?'<p class="subtle-empty">No changelog is available for this mod. Check Overview for the author’s notes.</p>':'<p class="subtle-empty">The author hasn’t published a changelog through the API. Check the description and the mod page for release notes or pinned instructions.</p><button class="button small" data-open-mod="true">Open on Nexus '+icon('arrow')+'</button>';
+      }).join(''):empty;
     }
     if(detailTab==='requirements'){
       const requirements=Array.isArray(detail.requirements)?detail.requirements:[];

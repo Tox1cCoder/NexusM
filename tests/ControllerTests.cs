@@ -30,6 +30,7 @@ namespace NexusM
                 Check("initial window and minimum size fit small and secondary-monitor working areas", TestWindowFit);
                 Check("Nexus browser instructions and actions reflow without clipping in small windows", TestBrowserWindowFit);
                 Check("backup restores game and mod metadata, dates, review state, and local game ownership", TestRestore);
+                Check("mod details fetch in parallel, recover optional notes, and preserve the saved library", TestModDetails);
                 Check("successful file history survives restore independently from the queue", TestFileHistory);
                 Check("import merges newer download and reviewed dates without rollback or duplicates", TestDateMerge);
                 Check("startup repairs future download dates from file history or clears them", TestFutureDownloadDateRepair);
@@ -616,6 +617,73 @@ namespace NexusM
                     Expect(Data.Json.Serialize(storage.Downloads) == before && storage.Downloads.Count == 1, "Rejecting early retry reset its deadline, changed its log, or duplicated the saved job.");
                 });
             }
+        }
+
+        private sealed class DetailTraffic : HttpMessageHandler
+        {
+            internal int Mods, Files, Changelogs, Requirements;
+            internal readonly TaskCompletionSource<HttpResponseMessage> FirstMod = new TaskCompletionSource<HttpResponseMessage>();
+            internal static HttpResponseMessage Json(string json, System.Net.HttpStatusCode status = System.Net.HttpStatusCode.OK)
+            {
+                return new HttpResponseMessage(status) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+            }
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+            {
+                string path = request.RequestUri.AbsolutePath;
+                if (path.EndsWith("/mods/1.json", StringComparison.Ordinal)) {
+                    if (++Mods == 1) return FirstMod.Task;
+                    return Task.FromResult(Json(Mod));
+                }
+                if (path.EndsWith("/files.json", StringComparison.Ordinal)) {
+                    Files++; return Task.FromResult(Json("{\"files\":[{\"file_id\":12,\"name\":\"Old file\",\"version\":\"1.0\"}]}"));
+                }
+                if (path.EndsWith("/changelogs.json", StringComparison.Ordinal)) {
+                    if (++Changelogs == 1) return Task.FromResult(Json("{}", (System.Net.HttpStatusCode)429));
+                    return Task.FromResult(Json("{\"1.0\":[\"First release\"]}"));
+                }
+                if (path == "/v2/graphql") {
+                    Requirements++; return Task.FromResult(Json("{\"data\":{\"mod\":{\"modRequirements\":{\"nexusRequirements\":{\"nodes\":[{\"modName\":\"Required mod\"}]}}}}}"));
+                }
+                throw new InvalidOperationException("Unexpected detail endpoint: " + path);
+            }
+            internal const string Mod = "{\"name\":\"Live mod\",\"game_id\":7,\"description\":\"Author description\",\"available\":true}";
+        }
+
+        private static object CompleteDetails(Task<object> task)
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            while (!task.IsCompleted && DateTime.UtcNow < deadline) {
+                Application.DoEvents(); Thread.Sleep(1);
+            }
+            Expect(task.IsCompleted, "The mod details request did not finish.");
+            return task.GetAwaiter().GetResult();
+        }
+
+        private static void TestModDetails()
+        {
+            var storage = NewStore("mod-details");
+            storage.Mods.Add(Data.Obj("gameDomain", "fixturegame", "modId", 1, "name", "Saved mod"));
+            WithController(storage, delegate(Controller controller) {
+                controller.Api = new NexusApi("fixture-only-key"); var traffic = new DetailTraffic();
+                var client = typeof(NexusApi).GetField("client", BindingFlags.Instance | BindingFlags.NonPublic);
+                ((HttpClient)client.GetValue(controller.Api)).Dispose(); client.SetValue(controller.Api, new HttpClient(traffic));
+                var request = Data.Obj("gameDomain", "fixturegame", "modId", 1);
+                var pending = controller.Handle("getModDetails", request);
+                try {
+                    Expect(traffic.Mods == 1 && traffic.Files == 1 && traffic.Changelogs == 1 && traffic.Requirements == 0,
+                        "Files and changelogs should start while mod metadata is pending, and requirements should wait for the game ID.");
+                } finally { traffic.FirstMod.TrySetResult(DetailTraffic.Json(DetailTraffic.Mod)); }
+                object first = CompleteDetails(pending);
+                Expect(Data.Str(Data.Get(first, "mod"), "name") == "Live mod" && Data.Str(storage.Mods[0], "name") == "Saved mod",
+                    "Viewing current mod details should preserve the saved library record.");
+                Expect(Data.List(Data.Get(first, "files")).Count == 1 && Data.List(Data.Get(first, "requirements")).Count == 1 &&
+                    Data.Str(first, "changelogNotice").Length > 0, "An optional changelog failure should leave files and requirements usable.");
+                object second = CompleteDetails(controller.Handle("getModDetails", request));
+                Expect(traffic.Changelogs == 2 && Data.Map(Data.Get(second, "changelogs")).ContainsKey("1.0") &&
+                    Data.Str(second, "changelogNotice").Length == 0, "Reopening the mod should retry and recover its changelog.");
+                object cached = CompleteDetails(controller.Handle("getModDetails", request));
+                Expect(Object.ReferenceEquals(cached, second) && traffic.Mods == 2, "A successfully loaded details result should be cached.");
+            });
         }
 
         private static void TestMalformedStorage()

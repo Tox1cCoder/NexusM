@@ -28,6 +28,7 @@ namespace NexusM
         internal Controller(MainForm form, Storage storage) { window = form; Store = storage; ResetApi(); RecoverCompletedDownloads(); }
         private void ResetApi() {
             string key = Store.ReadKey();
+            details.Clear();
             if (Api != null) Api.Dispose();
             if (downloader != null) downloader.Dispose();
             Api = key.Length == 0 ? null : new NexusApi(key);
@@ -401,30 +402,57 @@ namespace NexusM
         }
         private async Task<object> Details(string domain, long id) {
             RequireApi(); domain = JsonTools.Domain(domain); string cacheKey = domain + ":" + id;
+            if (id <= 0) throw new ArgumentException("Nexus IDs must be positive numbers.");
             object cached; if (details.TryGetValue(cacheKey, out cached)) return cached;
-            var rawMod = await Api.ModAsync(domain, id);
-            var normalized = NormalizeMod(domain, id, rawMod, FindMod(domain, id));
-            normalized = new Dictionary<string, object>(normalized); normalized["description"] = Data.Str(rawMod, "description");
-            var rawFiles = await Api.FilesAsync(domain, id);
+            var api = Api; var token = lifetime.Token;
+            var modTask = api.ModAsync(domain, id, token);
+            var filesTask = api.FilesAsync(domain, id, token);
+            var changelogTask = api.ChangelogsAsync(domain, id, token);
+            var requirementsTask = ModRequirements(api, domain, id, modTask, token);
+            try { await Task.WhenAll(modTask, filesTask, changelogTask, requirementsTask); }
+            catch { /* Read each outcome below so optional failures do not hide the files. */ }
+            var rawMod = await modTask;
+            var rawFiles = await filesTask;
+            token.ThrowIfCancellationRequested();
+            if (api != Api) throw new InvalidOperationException("The Nexus connection changed. Open the mod again to load its details.");
+
+            var old = FindMod(domain, id);
+            var normalized = NormalizeMod(domain, id, rawMod, old == null ? null : new Dictionary<string, object>(old));
+            normalized["description"] = Data.Str(rawMod, "description");
+            var fileHistory = Data.Map(Data.Get(Store.State, "fileDownloads"));
+            var queueHistory = Store.Downloads.Where(row => Data.Str(row, "status") == "completed" &&
+                Data.Str(row, "gameDomain") == domain && Data.Num(row, "modId") == id).ToLookup(row => Data.Num(row, "fileId"));
             var files = new List<object>();
             foreach (var file in Data.List(Data.Get(rawFiles, "files"))) {
                 long fileId = Data.Num(file, "file_id");
-                object saved = Data.Get(Data.Get(Store.State, "fileDownloads"), domain + ":" + id + ":" + fileId);
-                if (saved == null) saved = Store.Downloads.FirstOrDefault(x => Data.Str(x, "gameDomain") == domain && Data.Num(x, "modId") == id && Data.Num(x, "fileId") == fileId && Data.Str(x, "status") == "completed");
+                object saved = Data.Get(fileHistory, cacheKey + ":" + fileId) ?? queueHistory[fileId].FirstOrDefault();
                 long size = Data.Num(file, "size_in_bytes"); if (size == 0) size = Data.Num(file, "size_kb") * 1024; if (size == 0) size = Data.Num(file, "size") * 1024;
                 files.Add(Data.Obj("fileId", fileId, "name", Data.Str(file, "name"), "version", Data.Str(file, "version"), "category", Data.Str(file, "category_name"), "categoryName", Data.Str(file, "category_name"), "description", Data.Str(file, "description"), "changelog", Data.Str(file, "changelog_html"), "size", size, "uploadedAt", Data.Num(file, "uploaded_timestamp"), "downloadedAt", Data.Num(saved, "downloadedAt"), "url", Data.Str(normalized, "url") + "?tab=files&file_id=" + fileId));
             }
-            object changes = null; string notes = "";
-            try { changes = await Api.ChangelogsAsync(domain, id); } catch { notes = "Some changelogs could not be loaded. Open on Nexus for the complete page."; }
+            bool loadedChangelog = changelogTask.Status == TaskStatus.RanToCompletion;
+            bool loadedRequirements = requirementsTask.Status == TaskStatus.RanToCompletion;
             var requirements = new List<object>();
-            try {
-                var rawRequirements = await Api.RequirementsAsync(domain, id);
+            if (loadedRequirements) {
+                var rawRequirements = requirementsTask.Result;
                 foreach (var req in Data.List(Data.Get(Data.Get(rawRequirements, "nexusRequirements"), "nodes"))) requirements.Add(Data.Obj("name", Data.Str(req, "modName"), "url", Data.Str(req, "url"), "notes", Data.Str(req, "notes")));
                 foreach (var req in Data.List(Data.Get(rawRequirements, "dlcRequirements"))) requirements.Add(Data.Obj("name", Data.Str(Data.Get(req, "gameExpansion"), "name"), "url", "", "notes", Data.Str(req, "notes")));
-            } catch { notes = "Requirements could not be loaded through the API. Read the author’s description and Open on Nexus for requirements and pinned posts."; }
-            var result = Data.Obj("mod", normalized, "files", files, "changelogs", changes ?? new Dictionary<string, object>(), "requirements", requirements, "requirementsNotice", notes.Length == 0 ? "Read the author's description and changelog for installation instructions. Pinned posts and newly changed requirements may need Open on Nexus." : notes, "fileUpdates", Data.Get(rawFiles, "file_updates"));
-            if (details.Count >= 20) details.Clear(); details[cacheKey] = result;
+            }
+            var result = Data.Obj("mod", normalized, "files", files, "fileUpdates", Data.Get(rawFiles, "file_updates"),
+                "changelogs", (loadedChangelog ? changelogTask.Result : null) ?? new Dictionary<string, object>(),
+                "changelogNotice", loadedChangelog ? "" : "Couldn’t load the changelog from Nexus. Reopen the mod to try again.",
+                "requirements", requirements, "requirementsNotice", loadedRequirements
+                    ? "Read the author's description and changelog for installation instructions. Pinned posts and newly changed requirements may need Open on Nexus."
+                    : "Requirements could not be loaded through the API. Read the author’s description and Open on Nexus for requirements and pinned posts.");
+            if (loadedChangelog && loadedRequirements) {
+                if (details.Count >= 20) details.Clear();
+                details[cacheKey] = result;
+            }
             return result;
+        }
+        private static async Task<object> ModRequirements(NexusApi api, string domain, long id, Task<object> modTask, CancellationToken token) {
+            // ModAsync supplies the numeric game ID required for the GraphQL query.
+            await modTask.ConfigureAwait(false);
+            return await api.RequirementsAsync(domain, id, token).ConfigureAwait(false);
         }
         private async Task ImportTracked() {
             RequireApi(); var tracked = Data.List(await Api.TrackedModsAsync());
