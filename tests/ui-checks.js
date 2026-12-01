@@ -1054,6 +1054,30 @@
         expect($('#download-count').textContent==='0'&&$('#download-count').title==='0 downloaded, 0 active, 1 entry','An interrupted entry must not count as downloaded.');
         expect($('#downloads-summary').textContent==='0 downloaded, 0 active, 1 entry','The visible summary should distinguish downloaded files from list entries.');
       });
+      await check('completed downloads reopen the recorded Nexus file or the mod Files tab',async()=>{
+        const archive={gameDomain:'game1',modId:1,name:'Downloaded archive',version:'1.0',status:'completed'};
+        try{
+          window.NexusM.setState({downloads:[
+            {...archive,id:'first-file',fileId:10},
+            {...archive,id:'second-file',fileId:11},
+            {...archive,id:'legacy-file'},
+            {...archive,id:'unknown-mod',gameDomain:'',fileId:10},
+            {...archive,id:'active-file',fileId:12,status:'downloading'}
+          ]});
+          const before=requests.length;
+          const sourceButton=id=>$(`[data-download-id="${id}"] [data-open-url]`);
+          for(const [id,label] of [['first-file','View file on Nexus'],['second-file','View file on Nexus'],['legacy-file','View files on Nexus']]){
+            const button=sourceButton(id);
+            expect(button?.textContent===label&&$(`[data-download-folder="${id}"]`),'Each file source action should be labelled and sit alongside the folder action.');
+            button.querySelector('svg').dispatchEvent(new MouseEvent('click',{bubbles:true}));
+          }
+          await Promise.resolve();
+          const opened=requests.slice(before).filter(request=>request.action==='openUrl').map(request=>request.payload.url);
+          const filesUrl='https://www.nexusmods.com/game1/mods/1?tab=files';
+          expect(JSON.stringify(opened)===JSON.stringify([`${filesUrl}&file_id=10`,`${filesUrl}&file_id=11`,filesUrl]),'Files sharing a version must open by their own file IDs and a legacy record must open the Files tab.');
+          expect(!sourceButton('unknown-mod')&&!sourceButton('active-file'),'Only completed downloads with a known mod should show a source action.');
+        }finally{window.NexusM.setState(fixture);}
+      });
       await check('download count follows queue events, completion, retries, and clearing',()=>{
         const record={id:'live-count-fixture',name:'Live count archive',status:'queued'};
         window.NexusM.receive({event:'download',data:record});
