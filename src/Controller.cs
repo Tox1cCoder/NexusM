@@ -596,7 +596,12 @@ namespace NexusM
                 if (status == "downloading" && status == previous && Data.Num(row, "attempt") == attempt)
                     window.Emit("downloadProgress", Data.Obj("id", id, "bytes", row["bytes"], "total", row["total"], "speed", Data.Num(row, "speed")));
                 else window.Emit("download", row);
-                if (status != "downloading" || Data.Now() - lastQueueCheckpoint >= 5) { SaveQueueState(row); lastQueueCheckpoint = Data.Now(); if (status != "downloading") Emit(); }
+                if (status != "downloading" || Data.Now() - lastQueueCheckpoint >= 5) {
+                    bool previouslyFailed = queuePersistenceFailed;
+                    SaveQueueState(row); lastQueueCheckpoint = Data.Now();
+                    if (status != "downloading") Emit();
+                    else if (!previouslyFailed && queuePersistenceFailed) window.Emit("download", row);
+                }
             });
         }
         private void RestoreDownload(object value) {
