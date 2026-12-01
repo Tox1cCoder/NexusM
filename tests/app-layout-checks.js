@@ -167,15 +167,26 @@
         window.scrollTo(0,0);
       },'settings');
       await check('Downloads retain filenames, statuses, actions, and logs',()=>{
-        window.NexusM.setState({downloads:['waiting-authorization','failed','completed','downloading'].map((status,i)=>({id:`layout-download-${i}`,gameDomain:'layoutgame',modId:1,fileId:i+30,name:longText,fileName:`${longWord}.zip`,status,needsUser:true,authorizationMessage:longText,error:status==='failed'?longWord:'',errorCode:status==='failed'?longWord:'',bytes:1024,total:4096,events:[{time:1792450000,code:'LAYOUT_FIXTURE',message:longWord}]}))});
+        window.NexusM.setState({downloads:['waiting-authorization','failed','completed','downloading'].map((status,i)=>({id:`layout-download-${i}`,gameDomain:'layoutgame',modId:1,fileId:status==='completed'?10:i+30,version:longWord,name:longText,fileName:`${longWord}.zip`,status,needsUser:true,authorizationMessage:longText,error:status==='failed'?longWord:'',errorCode:status==='failed'?longWord:'',bytes:1024,total:4096,events:[{time:1792450000,code:'LAYOUT_FIXTURE',message:longWord}]}))});
         window.NexusM.navigate('downloads');
         for(const log of $$('.download-log'))log.open=true;
         pageFits();
         for(const element of $$('.download-card,.download-info,.download-info h3,.download-meta,.download-status,.download-actions,.download-log ol'))fit(element,element.className||'Download title');
         for(const element of $$('#page-downloads button,.download-log summary'))reach(element,element.getAttribute('aria-label')||element.textContent.trim());
-        if($$('.download-card').length!==4||!$('[data-retry-download]')||!$('[data-download-folder]'))fail('Every fixture entry and its ordinary actions must remain available.');
+        if($$('.download-card').length!==4||!$('[data-retry-download]')||!$('[data-download-folder]')||!$('[data-download-details]'))fail('Every fixture entry and its ordinary actions must remain available.');
         window.scrollTo(0,0);
       },'downloads');
+      await check('Downloaded file details and version changelog fit',async()=>{
+        const panel=$('#detail-panel');
+        try{
+          $('[data-download-details]').click();await settle();
+          fit($('.downloaded-file'),'Downloaded file');
+          fit($('.downloaded-file .file-card'),'Pinned file card');
+          reach($('[data-downloaded-changelog]'),'Version changelog',panel);
+          $('[data-downloaded-changelog]').click();
+          fit($('.changelog-entry-downloaded'),'Downloaded version changelog');
+        }finally{$('#detail-close').click();window.scrollTo(0,0);}
+      });
       await check('Live sidebar download summary fits and remains reachable',()=>{
         const summary=$('#sidebar-download-summary'),sidebar=$('.sidebar');
         fit(summary,'Sidebar download summary');reach(summary,'Sidebar download summary',sidebar);

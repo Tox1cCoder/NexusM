@@ -246,6 +246,16 @@ select{appearance:auto;background:#25282e;border:1px solid #363941;color:#aeb4c0
 .installation-tag span{min-width:0}
 .files-toolbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-bottom:20px}
 .files-toolbar p{color:#7c899c;font-size:10px;margin:0}
+.downloaded-file{margin:0 0 22px;padding:14px;border:1px solid #476055;border-radius:6px;background:#232c2a;overflow-wrap:anywhere}
+.downloaded-file-header{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:12px}
+.downloaded-file-header h3{display:flex;align-items:center;gap:6px;color:#a8d5b7;margin:0 0 6px}
+.downloaded-file-header h3 svg{width:15px;height:15px}
+.downloaded-file-header strong{font-size:12px}
+.downloaded-file-meta{display:flex;flex-wrap:wrap;gap:5px 14px;margin-top:5px;color:#a8b7b2;font-size:10px}
+.downloaded-file .file-card{margin:12px 0 0}
+.downloaded-file-notes,.downloaded-file-note{margin:12px 0 0;color:#bac8c3;font-size:11px}
+.downloaded-file-notes summary{cursor:pointer;color:#d5e4db}
+.downloaded-file:focus-visible,.changelog-entry-downloaded:focus-visible{outline:2px solid var(--orange);outline-offset:2px}
 .file-group{margin:24px 0}
 .file-group h3{display:flex;align-items:center;gap:8px;margin-bottom:13px;font-size:13px}
 .file-group h3 span{font-size:9px;color:#7f8ca0;font-weight:400}
@@ -265,6 +275,7 @@ select{appearance:auto;background:#25282e;border:1px solid #363941;color:#aeb4c0
 .changelog-entry{border-left:1px solid #3b444f;padding:0 0 25px 20px;margin-left:4px;position:relative}
 .changelog-entry::before{content:"";position:absolute;left:-4px;top:5px;border-radius:50%;width:7px;height:7px;background:#b58a62}
 .changelog-entry>h3{font-size:12px;color:#d5dce5;margin-bottom:10px}
+.changelog-entry-downloaded>h3 .badge{margin-left:8px;white-space:normal}
 .changelog-entry-warning{border-left-color:#d9a45d}
 .changelog-entry-warning::before{background:#ffc878}
 .changelog-entry-warning>h3::after{content:"Installation note";display:inline-block;margin:5px 0 0 9px;padding:1px 6px;border:1px solid #96733d;border-radius:4px;color:#ffd190;font-size:10px;font-weight:400}

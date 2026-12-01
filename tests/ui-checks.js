@@ -20,6 +20,7 @@
   const fileDownloadRequests = new Map();
   let deferFileDownloads = false;
   let removeModRequest = null;
+  let detailError = '';
   const settle = () => new Promise(resolve => setTimeout(resolve,0));
   const check = async (name, test) => {
     try {await test();report.checks.push({test:name,passed:true});}
@@ -93,7 +94,7 @@
         originalPost.call(bridge,{id,action:'getState',payload:{}});
       });
       bridge.postMessage=function(message){
-        if(message.action==='getModDetails'){requests.push(message);queueMicrotask(()=>window.NexusM.receive({id:message.id,ok:true,result:fakeDetails}));}
+        if(message.action==='getModDetails'){requests.push(message);queueMicrotask(()=>window.NexusM.receive(detailError?{id:message.id,ok:false,error:detailError}:{id:message.id,ok:true,result:fakeDetails}));}
         else if(message.action==='getFileContents'){requests.push(message);previewRequests.set(String(message.id),message);}
         else if(message.action==='getBatchDownloadCandidates'){requests.push(message);batchCandidateRequests.set(String(message.id),message);}
         else if(message.action==='startBatchDownload'){requests.push(message);batchDownloadRequest=message;}
@@ -1054,29 +1055,52 @@
         expect($('#download-count').textContent==='0'&&$('#download-count').title==='0 downloaded, 0 active, 1 entry','An interrupted entry must not count as downloaded.');
         expect($('#downloads-summary').textContent==='0 downloaded, 0 active, 1 entry','The visible summary should distinguish downloaded files from list entries.');
       });
-      await check('completed downloads reopen the recorded Nexus file or the mod Files tab',async()=>{
-        const archive={gameDomain:'game1',modId:1,name:'Downloaded archive',version:'1.0',status:'completed'};
+      await check('completed downloads open the exact file and version notes inside the app',async()=>{
+        const archive={gameDomain:'game1',modId:1,name:'Downloaded archive',filename:'saved-version.zip',version:'2.0',status:'completed'};
+        const before=requests.length,original=fakeDetails.files[1].changelog;
         try{
+          fakeDetails.files[1].changelog='[b]Notes specific to the alternative file[/b]';
           window.NexusM.setState({downloads:[
             {...archive,id:'first-file',fileId:10},
             {...archive,id:'second-file',fileId:11},
+            {...archive,id:'old-file',fileId:99,version:'v1.9',modId:10},
             {...archive,id:'legacy-file'},
             {...archive,id:'unknown-mod',gameDomain:'',fileId:10},
             {...archive,id:'active-file',fileId:12,status:'downloading'}
           ]});
-          const before=requests.length;
-          const sourceButton=id=>$(`[data-download-id="${id}"] [data-open-url]`);
-          for(const [id,label] of [['first-file','View file on Nexus'],['second-file','View file on Nexus'],['legacy-file','View files on Nexus']]){
+          const sourceButton=id=>$('[data-download-details="'+id+'"]');
+          for(const [id,file] of [['first-file',10],['second-file',11]]){
             const button=sourceButton(id);
-            expect(button?.textContent===label&&$(`[data-download-folder="${id}"]`),'Each file source action should be labelled and sit alongside the folder action.');
-            button.querySelector('svg').dispatchEvent(new MouseEvent('click',{bubbles:true}));
+            expect(button?.textContent==='View file details'&&$(`[data-download-folder="${id}"]`),'File details and the folder action should both be available.');
+            button.focus();button.click();await settle();
+            expect($('#detail-tab-files').getAttribute('aria-selected')==='true'&&$(`.downloaded-file [data-file-card="${file}"]`),'Files sharing a version must open by their own file IDs.');
+            expect($('.downloaded-file').textContent.includes(archive.filename)&&$$('[data-file-card="'+file+'"]').length===1,'The saved archive name should be visible and the exact file card should appear once.');
+            if(file===11){
+              expect($('.downloaded-file-notes strong')?.textContent==='Notes specific to the alternative file','File-level release notes should render inside the downloaded file section.');
+              $('[data-downloaded-changelog]').click();
+              const release=$('.changelog-entry-downloaded');
+              expect(release?.textContent.includes('Fixes a bug')&&document.activeElement===release,'The version shortcut should focus the matching changelog entry.');
+            }
+            $('#detail-close').click();
+            expect($('#page-downloads').classList.contains('active')&&document.activeElement===button,'Closing details should return focus to the download that opened them.');
           }
-          await Promise.resolve();
-          const opened=requests.slice(before).filter(request=>request.action==='openUrl').map(request=>request.payload.url);
-          const filesUrl='https://www.nexusmods.com/game1/mods/1?tab=files';
-          expect(JSON.stringify(opened)===JSON.stringify([`${filesUrl}&file_id=10`,`${filesUrl}&file_id=11`,filesUrl]),'Files sharing a version must open by their own file IDs and a legacy record must open the Files tab.');
-          expect(!sourceButton('unknown-mod')&&!sourceButton('active-file'),'Only completed downloads with a known mod should show a source action.');
-        }finally{window.NexusM.setState(fixture);}
+          detailError='Nexus is offline.';
+          sourceButton('old-file').click();await settle();
+          expect(requests.at(-1).payload.modId===10&&$('.downloaded-file').textContent.includes('Version v1.9')&&$('#detail-content').textContent.includes(detailError),'An offline download outside the library should show its saved version and allow a retry.');
+          detailError='';
+          $('[data-detail-retry]').click();await settle();
+          expect($('.downloaded-file-note').textContent.includes('missing')&&!$('.downloaded-file [data-file-card]'),'A missing file should keep its saved details without substituting another archive.');
+          $('[data-downloaded-changelog]').click();
+          expect($('.changelog-entry-downloaded').textContent.includes('Older release'),'An unlisted file can still open its recorded version’s changelog.');
+          $('#detail-close').click();
+          sourceButton('legacy-file').click();await settle();
+          expect($('#detail-tab-files').getAttribute('aria-selected')==='true'&&$('.downloaded-file-note').textContent.includes('file ID')&&!$('.downloaded-file [data-file-card]'),'An older record without a file ID should show the mod’s Files tab without pinning a guess.');
+          expect(!sourceButton('unknown-mod')&&!sourceButton('active-file'),'Only completed downloads with a known mod should show a file details action.');
+          expect(!requests.slice(before).some(request=>request.action==='openUrl'),'Opening a download or its changelog must stay inside the app.');
+        }finally{
+          if(!$('#detail-panel').classList.contains('hidden'))$('#detail-close').click();
+          detailError='';fakeDetails.files[1].changelog=original;window.NexusM.setState(fixture);
+        }
       });
       await check('download count follows queue events, completion, retries, and clearing',()=>{
         const record={id:'live-count-fixture',name:'Live count archive',status:'queued'};

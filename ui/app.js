@@ -368,12 +368,10 @@
     setHtml('#mods-body',mods.map(m=>{const img=imageUrl(picture(m));const review=needsReview(m),hasDownload=!!timestamp(downloaded(m));return `<tr tabindex="0" data-mod-key="${esc(modKey(m))}" aria-label="View ${esc(m.name)}"><td class="mod-select-cell"><label class="mod-select-target"><input type="checkbox" data-select-mod="${esc(modKey(m))}" aria-label="Select ${esc(m.name)} for download" aria-describedby="batch-mod-${esc(modKey(m))}"></label></td><td><div class="mod-cell">${img?`<img class="mod-thumb" src="${esc(img)}" loading="lazy" alt="">`:`<span class="mod-thumb fallback">${esc(shortName(m.name))}</span>`}<span><strong class="mod-name" title="${esc(m.name)}">${esc(m.name)}</strong><small class="mod-game">${esc(gameName(modDomain(m)))}${m.author?` · ${esc(m.author)}`:''}</small><small class="batch-mod-status hidden" id="batch-mod-${esc(modKey(m))}"></small></span></div></td><td data-label="Version" headers="mods-version"><span class="version-chip">${esc(m.version||'—')}</span></td><td class="table-date" data-label="Last downloaded" headers="mods-downloaded">${dateCell(downloaded(m))}</td><td class="table-date" data-label="Updated" headers="mods-updated">${dateCell(updated(m))}</td><td data-label="Status" headers="mods-status"><span class="badge ${review?'update':hasDownload?'current':''}">${review?'Needs review':hasDownload?'Downloaded':'Unreviewed'}</span></td><td>${icon('chevron').replace('<svg','<svg class="row-chevron"')}</td></tr>`;}).join('') || `<tr><td colspan="7" class="no-results">${noResults}</td></tr>`);
     renderBatchControls();
   }
-  function downloadSourceLink(download){
-    const domain=modDomain(download),mod=Number(download.modId??download.mod_id),file=Number(download.fileId??download.file_id);
-    if(!/^[a-z0-9_-]{1,100}$/i.test(domain)||!Number.isSafeInteger(mod)||mod<=0)return '';
-    const hasFile=Number.isSafeInteger(file)&&file>0;
-    const url=`${modUrl({gameDomain:domain,modId:mod})}?tab=files${hasFile?`&file_id=${file}`:''}`;
-    return `<button class="button small" data-open-url="${esc(url)}">${icon('arrow')}${hasFile?'View file on Nexus':'View files on Nexus'}</button>`;
+  function downloadMod(download){
+    const gameDomain=modDomain(download).toLowerCase(),modId=Number(download.modId??download.mod_id);
+    if(!/^[a-z0-9_-]{1,100}$/.test(gameDomain)||!Number.isSafeInteger(modId)||modId<=0)return null;
+    return {gameDomain,modId,name:download.name||'Mod details'};
   }
   function renderDownloads(){
     const downloads=[...state.downloads],list=$('#downloads-list');
@@ -409,7 +407,8 @@
       }else if(progress.firstChild)progress.replaceChildren();
       const label=$('.download-status',card);label.classList.toggle('completed',done);label.textContent=waiting?(d.needsUser?'Nexus needs attention':'Preparing download'):labels[status]||status;
       const retryRestriction=['failed','interrupted'].includes(status)&&retryAt?` data-retry-not-before="${retryAt}" title="Retry available after ${esc(date(d.retryAt,true))}"`:'';
-      setElementHtml($('.download-actions',card),done?`${downloadSourceLink(d)}<button class="icon-button" data-download-folder="${esc(d.id)}" aria-label="Show file in folder" title="Show file in folder">${icon('folder')}</button>`:failed?`<button class="button small" data-retry-download="${esc(d.id)}"${retryRestriction}>Retry</button>`:`${waiting?`<button class="button small" data-retry-download="${esc(d.id)}">Open Nexus</button>`:''}<button class="icon-button" data-cancel-download="${esc(d.id)}" aria-label="Cancel download" title="Cancel download">${icon('close')}</button>`);
+      const detailsButton=done&&downloadMod(d)?`<button class="button small" data-download-details="${esc(id)}">View file details</button>`:'';
+      setElementHtml($('.download-actions',card),done?`${detailsButton}<button class="icon-button" data-download-folder="${esc(d.id)}" aria-label="Show file in folder" title="Show file in folder">${icon('folder')}</button>`:failed?`<button class="button small" data-retry-download="${esc(d.id)}"${retryRestriction}>Retry</button>`:`${waiting?`<button class="button small" data-retry-download="${esc(d.id)}">Open Nexus</button>`:''}<button class="icon-button" data-cancel-download="${esc(d.id)}" aria-label="Cancel download" title="Cancel download">${icon('close')}</button>`);
       const events=Array.isArray(d.events)?d.events.filter(event=>event&&typeof event==='object').slice(-50):[];
       setElementHtml($('.download-log-content',card),events.length?`<ol>${events.map(event=>{const at=downloadTimestamp(event.time);return `<li>${at?`<time datetime="${esc(new Date(at).toISOString())}">${esc(date(at,true))}</time>`:''}${event.code?`<code>${esc(event.code)}</code>`:''}${esc(event.message)}</li>`;}).join('')}</ol>`:'<p class="download-log-empty">No events recorded yet.</p>');
       $('.download-log summary',card).textContent=`Download log${events.length?` (${events.length}${d.events.length>events.length?' latest':''})`:''}`;
@@ -757,23 +756,44 @@
     return target.innerHTML;
   }
 
-  async function showMod(key){
-    const mod=state.mods.find(m=>modKey(m)===key);if(!mod)return;
+  async function showMod(key,download=null){
+    const libraryMod=state.mods.find(m=>modKey(m)===key),mod=libraryMod||(download&&downloadMod(download));if(!mod)return;
     if(!detail)lastFocus=document.activeElement;
-    detail={mod,files:[],changelogs:{},requirements:[]};detailTab='files';selectedFiles.clear();filePreviews.clear();
+    detail={mod,download,inLibrary:!!libraryMod,files:[],changelogs:{},requirements:[]};detailTab='files';selectedFiles.clear();filePreviews.clear();
     renderFloatingDownload();
     for(const background of $$('.sidebar,main'))background.inert=true;
     $('#detail-panel').classList.remove('hidden');$('#detail-scrim').classList.remove('hidden');document.body.style.overflow='hidden';$('#detail-close').focus();
-    $('#detail-breadcrumb').textContent=gameName(modDomain(mod)).toUpperCase();$('#detail-content').innerHTML='<div class="loading"><span class="spinner"></span>Getting the latest mod details…</div>';$('#detail-panel').scrollTop=0;$('#detail-content').scrollTop=0;
+    $('#detail-breadcrumb').textContent=gameName(modDomain(mod)).toUpperCase();
+    const loading='<div class="loading" role="status"><span class="spinner"></span>Getting mod details…</div>';
+    $('#detail-content').innerHTML=download?`<div class="detail-tab-content">${renderDownloadedFile(null,false)}${loading}</div>`:loading;
+    $('#detail-content').scrollTop=0;
     const token=++detailToken;
-    try{const result=await rpc('getModDetails',{gameDomain:modDomain(mod),modId:modId(mod)});if(token!==detailToken)return;detail={...detail,...result,mod:{...mod,...result?.mod},files:result?.files??[]};renderDetail();}
-    catch(error){if(token===detailToken)$('#detail-content').innerHTML=`<div class="detail-tab-content"><h3>Couldn’t load this mod</h3><p class="subtle-empty">${esc(error.message)}</p><button class="button" data-detail-retry="${esc(key)}">Try again</button></div>`;}
+    try{
+      const result=await rpc('getModDetails',{gameDomain:modDomain(mod),modId:modId(mod)});
+      if(token!==detailToken)return;
+      detail={...detail,...result,mod:{...mod,...result?.mod},files:result?.files??[]};
+      renderDetail();
+    }catch(error){
+      if(token!==detailToken)return;
+      $('#detail-content').innerHTML=`<div class="detail-tab-content">${download?renderDownloadedFile(null,false):''}<h3>Couldn’t load this mod</h3><p class="subtle-empty">${esc(error.message)}</p><button class="button" data-detail-retry="${esc(key)}">Try again</button></div>`;
+    }
+    if(download&&document.activeElement===$('#detail-close')){
+      const summary=$('.downloaded-file');
+      summary?.focus({preventScroll:true});summary?.scrollIntoView({block:'nearest'});
+    }
   }
   function closeDetail(){detailToken++;filePreviews.clear();$('#detail-panel').classList.add('hidden');$('#detail-scrim').classList.add('hidden');document.body.style.overflow='';detail=null;for(const background of $$('.sidebar,main'))background.inert=false;if(lastFocus?.isConnected)lastFocus.focus();renderFloatingDownload();maybeShowDownloadUpdate();}
   function renderDetail(){
     if(!detail)return;const mod=detail.mod,img=imageUrl(picture(mod));
     detail.changelogEntries=prepareChangelogs(detail.changelogs);
-    $('#detail-content').innerHTML=`<div class="detail-hero">${img?`<img src="${esc(img)}" alt="">`:`<div class="hero-fallback">${icon('game')}</div>`}</div><div class="detail-intro"><div class="detail-game">${esc(gameName(modDomain(mod)))}</div><h2>${esc(mod.name)}</h2><div class="detail-byline">${mod.author?`<span>By ${esc(mod.author)}</span>`:''}<span>Version ${esc(mod.version||'—')}</span><span>Updated ${esc(date(updated(mod)))}</span>${renderInstallationTag()}<button class="text-button detail-review-button" id="mark-reviewed-button" title="Dismiss the current update without changing your download date">${icon('check')}Mark reviewed</button></div></div><div class="detail-tabs" role="tablist" aria-label="Mod content">${['files','overview','changelog','requirements'].map(tab=>`<button id="detail-tab-${tab}" data-detail-tab="${tab}" class="${detailTab===tab?'active':''}" role="tab" aria-selected="${detailTab===tab}" aria-controls="detail-tab-body" tabindex="${detailTab===tab?0:-1}">${{files:'Files',overview:'Overview',changelog:'Changelog',requirements:'Requirements'}[tab]}${tab==='files'?` (${detail.files.length})`:''}</button>`).join('')}</div><div class="detail-tab-content" id="detail-tab-body" role="tabpanel" tabindex="0" aria-labelledby="detail-tab-${detailTab}"></div>`;
+    if(detail.download){
+      const id=Number(detail.download.fileId??detail.download.file_id);
+      detail.downloadedFile=id>0?detail.files.find(file=>fileId(file)===id):null;
+      const version=releaseVersion(detail.download.version||detail.downloadedFile?.version);
+      detail.downloadedRelease=version?detail.changelogEntries.find(entry=>releaseVersion(entry.version)===version):null;
+    }
+    const reviewButton=detail.inLibrary?`<button class="text-button detail-review-button" id="mark-reviewed-button" title="Dismiss the current update without changing your download date">${icon('check')}Mark reviewed</button>`:'';
+    $('#detail-content').innerHTML=`<div class="detail-hero">${img?`<img src="${esc(img)}" alt="">`:`<div class="hero-fallback">${icon('game')}</div>`}</div><div class="detail-intro"><div class="detail-game">${esc(gameName(modDomain(mod)))}</div><h2>${esc(mod.name)}</h2><div class="detail-byline">${mod.author?`<span>By ${esc(mod.author)}</span>`:''}<span>Version ${esc(mod.version||'—')}</span><span>Updated ${esc(date(updated(mod)))}</span>${renderInstallationTag()}${reviewButton}</div></div><div class="detail-tabs" role="tablist" aria-label="Mod content">${['files','overview','changelog','requirements'].map(tab=>`<button id="detail-tab-${tab}" data-detail-tab="${tab}" class="${detailTab===tab?'active':''}" role="tab" aria-selected="${detailTab===tab}" aria-controls="detail-tab-body" tabindex="${detailTab===tab?0:-1}">${{files:'Files',overview:'Overview',changelog:'Changelog',requirements:'Requirements'}[tab]}${tab==='files'?` (${detail.files.length})`:''}</button>`).join('')}</div><div class="detail-tab-content" id="detail-tab-body" role="tabpanel" tabindex="0" aria-labelledby="detail-tab-${detailTab}"></div>`;
     renderDetailTab();
   }
   function activateDetailTab(tab,focus=false){
@@ -785,6 +805,14 @@
     $('#detail-tab-body').setAttribute('aria-labelledby',target.id);renderDetailTab();if(focus)target.focus();
   }
   function categoryName(file){const category=file.category??file.categoryName??file.category_name??file.category_id??'Other files';const map={1:'Main files',2:'Updates',3:'Optional files',4:'Old versions',5:'Miscellaneous',6:'Old versions',MAIN:'Main files',OPTIONAL:'Optional files',UPDATE:'Updates',OLD_VERSION:'Old versions',MISCELLANEOUS:'Miscellaneous',ARCHIVED:'Old versions'};return map[category] || (/^main/i.test(category)?'Main files':/^optional/i.test(category)?'Optional files':String(category));}
+  const releaseVersion=value=>String(value??'').trim().replace(/^v(?=\d)/i,'').toLowerCase();
+  function renderDownloadedFile(file,loaded=true){
+    const download=detail.download,version=download.version||file?.version,dateAt=downloadTimestamp(download.downloadedAt);
+    const filename=download.filename||download.fileName||download.name||'Saved archive';
+    const fileNotes=file?richText(file.changelog):'';
+    const unavailable=Number(download.fileId??download.file_id)>0?'This file is missing from the current Nexus file list.':'This download record does not include a Nexus file ID.';
+    return `<section class="downloaded-file" tabindex="-1" aria-labelledby="downloaded-file-heading"><div class="downloaded-file-header"><div><h3 id="downloaded-file-heading">${icon('check')}Downloaded file</h3><strong>${esc(filename)}</strong><div class="downloaded-file-meta"><span>${version?`Version ${esc(version)}`:'Version not recorded'}</span>${dateAt?`<span>Downloaded ${esc(date(dateAt,true))}</span>`:''}</div></div>${detail.downloadedRelease?'<button class="button small" data-downloaded-changelog>Version changelog</button>':''}</div>${loaded&&!file?`<p class="downloaded-file-note">${unavailable}</p>`:''}${fileNotes?`<details class="downloaded-file-notes"><summary>File release notes</summary><div class="rich-text">${fileNotes}</div></details>`:''}${file?renderFileCard(file):''}</section>`;
+  }
   function fileDownloadedAt(file){
     if(!detail)return 0;
     const domain=modDomain(detail.mod),mod=modId(detail.mod),id=fileId(file),key=`${domain}:${mod}:${id}`;
@@ -902,15 +930,23 @@
     const summary='Recent changelogs mention a reinstall, clean install, or removal of older files. Read the highlighted changelog before installing.';
     return `<button class="installation-tag" data-review-installation aria-describedby="installation-tag-details" title="${esc([summary,...notes].join('\n'))}">${icon('info')}<span>${esc(label)}</span></button><span class="sr-only" id="installation-tag-details">${esc(summary)}${notes.map(note=>` <span class="installation-tag-note">${esc(note)}</span>`).join('')}</span>`;
   }
+  function renderFileCard(file){
+    const id=fileId(file),selected=selectedFiles.has(id),at=fileDownloadedAt(file);
+    return `<article class="file-card ${selected?'selected':''}" data-file-card="${id}" data-downloaded-at="${at}"><label class="file-card-head"><input type="checkbox" data-select-file="${id}" ${selected?'checked':''} aria-label="Select ${esc(file.name)}"><span class="file-card-title"><span class="file-title-row"><strong>${esc(file.name)}</strong><span class="file-download-flag ${at?'downloaded':''}" title="${at?'This exact file has a recorded download. Installation is manual.':'No download date is available for this exact file.'}">${fileDownloadFlag(at)}</span></span><span class="file-card-meta"><span class="version-chip">${esc(file.version||'—')}</span><span>${esc(date(file.uploadedAt??file.uploaded_timestamp??file.uploaded_time,true))}</span><span>${bytes(file.size??file.size_in_bytes??Number(file.size_kb||0)*1024)}</span><span class="file-downloaded-date ${at?'':'hidden'}">${at?`Last downloaded ${esc(date(at,true))}`:''}</span></span></span></label><div class="file-card-body"><div class="rich-text">${richText(file.description)||'<span>No file description provided.</span>'}</div><div class="file-card-actions"><button class="text-button" data-preview-file="${id}" aria-expanded="false" aria-controls="file-preview-${id}">Preview file contents</button><button class="button small file-download" data-download-file="${id}">${icon('download')}Get this file</button></div><section class="file-preview hidden" id="file-preview-${id}" aria-label="File contents of ${esc(file.name)}"></section></div></article>`;
+  }
   function renderDetailTab(){
     if(!detail)return;const el=$('#detail-tab-body');if(!el)return;const mod=detail.mod;
-    if(detailTab==='overview')el.innerHTML=`${mod.summary?`<p class="detail-summary">${esc(mod.summary)}</p>`:''}<div class="rich-text">${richText(mod.description)||'<p>No description provided. Open the mod on Nexus for more information.</p>'}</div><div style="margin-top:22px"><button class="button small" data-open-mod="true">Open on Nexus ${icon('arrow')}</button><button class="text-button remove-mod-link" data-remove-mod="${esc(modKey(mod))}">Remove from local library</button></div>`;
+    if(detailTab==='overview')el.innerHTML=`${mod.summary?`<p class="detail-summary">${esc(mod.summary)}</p>`:''}<div class="rich-text">${richText(mod.description)||'<p>No description provided. Open the mod on Nexus for more information.</p>'}</div><div style="margin-top:22px"><button class="button small" data-open-mod="true">Open on Nexus ${icon('arrow')}</button>${detail.inLibrary?`<button class="text-button remove-mod-link" data-remove-mod="${esc(modKey(mod))}">Remove from local library</button>`:''}</div>`;
     if(detailTab==='files'){
-      const groups=new Map();detail.files.forEach(f=>{const group=categoryName(f);if(!groups.has(group))groups.set(group,[]);groups.get(group).push(f);});
+      const groups=new Map();
+      for(const file of detail.files){
+        if(file===detail.downloadedFile)continue;
+        const group=categoryName(file);if(!groups.has(group))groups.set(group,[]);groups.get(group).push(file);
+      }
       const order=['Main files','Updates','Optional files','Miscellaneous','Other files','Old versions'];
       const sorted=[...groups].sort((a,b)=>(order.indexOf(a[0])<0?99:order.indexOf(a[0]))-(order.indexOf(b[0])<0?99:order.indexOf(b[0])));
-      el.innerHTML=`<p class="file-history-note">Flags track exact files, not installed mods. Older downloads without file-level history show “No download recorded.”</p><div class="files-toolbar"><p><span id="selected-files-count">${selectedFiles.size}</span> files selected</p><button class="button primary small" id="download-selected" ${selectedFiles.size?'':'disabled'}>${icon('download')}Download selected</button></div>`+
-        sorted.map(([group,files])=>`<section class="file-group"><h3>${esc(group)}<span>${files.length}</span></h3>${files.map(f=>{const id=fileId(f),selected=selectedFiles.has(id),at=fileDownloadedAt(f);return `<article class="file-card ${selected?'selected':''}" data-file-card="${id}" data-downloaded-at="${at}"><label class="file-card-head"><input type="checkbox" data-select-file="${id}" ${selected?'checked':''} aria-label="Select ${esc(f.name)}"><span class="file-card-title"><span class="file-title-row"><strong>${esc(f.name)}</strong><span class="file-download-flag ${at?'downloaded':''}" title="${at?'This exact file has a recorded download. Installation is manual.':'No download date is available for this exact file.'}">${fileDownloadFlag(at)}</span></span><span class="file-card-meta"><span class="version-chip">${esc(f.version||'—')}</span><span>${esc(date(f.uploadedAt??f.uploaded_timestamp??f.uploaded_time,true))}</span><span>${bytes(f.size??f.size_in_bytes??Number(f.size_kb||0)*1024)}</span><span class="file-downloaded-date ${at?'':'hidden'}">${at?`Last downloaded ${esc(date(at,true))}`:''}</span></span></span></label><div class="file-card-body"><div class="rich-text">${richText(f.description)||'<span>No file description provided.</span>'}</div><div class="file-card-actions"><button class="text-button" data-preview-file="${id}" aria-expanded="false" aria-controls="file-preview-${id}">Preview file contents</button><button class="button small file-download" data-download-file="${id}">${icon('download')}Get this file</button></div><section class="file-preview hidden" id="file-preview-${id}" aria-label="File contents of ${esc(f.name)}"></section></div></article>`;}).join('')}</section>`).join('')+(!detail.files.length?'<p class="subtle-empty">No downloadable files are currently available for this mod.</p>':'');
+      el.innerHTML=`${detail.download?renderDownloadedFile(detail.downloadedFile):'<p class="file-history-note">Flags track exact files, not installed mods. Older downloads without file-level history show “No download recorded.”</p>'}<div class="files-toolbar"><p><span id="selected-files-count">${selectedFiles.size}</span> files selected</p><button class="button primary small" id="download-selected" ${selectedFiles.size?'':'disabled'}>${icon('download')}Download selected</button></div>`+
+        sorted.map(([group,files])=>`<section class="file-group"><h3>${esc(group)}<span>${files.length}</span></h3>${files.map(renderFileCard).join('')}</section>`).join('')+(!detail.files.length?'<p class="subtle-empty">No downloadable files are currently available for this mod.</p>':'');
       for(const id of filePreviews.keys())renderFilePreview(id);
     }
     if(detailTab==='changelog'){
@@ -925,7 +961,10 @@
         if(items.length&&items.every(node=>node.tagName==='LI'))return items.map(item=>`<li${attributes}>${item.innerHTML}</li>`).join('');
         return `<${tag}${attributes}>${html}</${tag}>`;
       };
-      el.innerHTML=entries.length?entries.map(entry=>`<article class="changelog-entry${entry.notes.some(note=>note.instruction)?' changelog-entry-warning':''}"><h3>Version ${esc(entry.version)}</h3><div class="rich-text">${entry.listed?`<ul>${entry.notes.map(note=>noteHtml(note,'li')).join('')}</ul>`:entry.notes.map(note=>noteHtml(note,'div')).join('')}</div></article>`).join(''):'<p class="subtle-empty">The author hasn’t published a changelog through the API. Check the description and the mod page for release notes or pinned instructions.</p><button class="button small" data-open-mod="true">Open on Nexus '+icon('arrow')+'</button>';
+      el.innerHTML=entries.length?entries.map(entry=>{
+        const saved=entry===detail.downloadedRelease;
+        return `<article class="changelog-entry${entry.notes.some(note=>note.instruction)?' changelog-entry-warning':''}${saved?' changelog-entry-downloaded':''}"${saved?' tabindex="-1" aria-labelledby="downloaded-release-heading"':''}><h3${saved?' id="downloaded-release-heading"':''}>Version ${esc(entry.version)}${saved?'<span class="badge current">Downloaded version</span>':''}</h3><div class="rich-text">${entry.listed?`<ul>${entry.notes.map(note=>noteHtml(note,'li')).join('')}</ul>`:entry.notes.map(note=>noteHtml(note,'div')).join('')}</div></article>`;
+      }).join(''):detail.download?'<p class="subtle-empty">No changelog is available for this mod. Check Overview for the author’s notes.</p>':'<p class="subtle-empty">The author hasn’t published a changelog through the API. Check the description and the mod page for release notes or pinned instructions.</p><button class="button small" data-open-mod="true">Open on Nexus '+icon('arrow')+'</button>';
     }
     if(detailTab==='requirements'){
       const requirements=Array.isArray(detail.requirements)?detail.requirements:[];
@@ -978,8 +1017,14 @@
     if(target.dataset.modKey){showMod(target.dataset.modKey);return;}
     if(target.dataset.filter){filter=target.dataset.filter;$$('[data-filter]').forEach(b=>b.classList.toggle('active',b===target));renderMods();return;}
     if(target.dataset.detailTab){activateDetailTab(target.dataset.detailTab);return;}
+    if(target.hasAttribute('data-downloaded-changelog')){
+      activateDetailTab('changelog');
+      const entry=$('.changelog-entry-downloaded');
+      entry?.focus({preventScroll:true});entry?.scrollIntoView({block:'start'});
+      return;
+    }
     if(target.hasAttribute('data-review-installation')){activateDetailTab('changelog');const note=$('.changelog-installation-note');note?.focus({preventScroll:true});note?.scrollIntoView({block:'center',inline:'nearest'});return;}
-    if(target.dataset.detailRetry){showMod(target.dataset.detailRetry);return;}
+    if(target.dataset.detailRetry){showMod(target.dataset.detailRetry,detail?.download);return;}
     if(target.hasAttribute('data-open-mod')){if(detail)openUrl(modUrl(detail.mod));return;}
     if(target.dataset.openUrl){openUrl(target.dataset.openUrl);return;}
     if(target.dataset.previewFile){previewFile(target.dataset.previewFile);return;}
@@ -987,6 +1032,12 @@
     if(target.dataset.downloadFile){downloadFile(target.dataset.downloadFile,target);return;}
     if(target.dataset.cancelDownload){run('cancelDownload',{id:target.dataset.cancelDownload},target);return;}
     if(target.dataset.retryDownload){run('retryDownload',{id:target.dataset.retryDownload},target);return;}
+    if(target.dataset.downloadDetails){
+      const download=state.downloads.find((row,index)=>String(row.id??`entry-${index}`)===target.dataset.downloadDetails);
+      const mod=download?.status==='completed'?downloadMod(download):null;
+      if(mod)showMod(modKey(mod),download);
+      return;
+    }
     if(target.dataset.downloadFolder){run('openFolder',{id:target.dataset.downloadFolder});return;}
     if(target.dataset.reviewDownloadUpdate){const update=state.downloadUpdates.find(update=>update.id===target.dataset.reviewDownloadUpdate);if(update)showDownloadUpdate(update);return;}
     if(target.dataset.addResult){const result=await run('addGame',{query:target.dataset.addResult},target);if(result!==null)$('#input-dialog').close();return;}
