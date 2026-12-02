@@ -9,13 +9,13 @@ Download `NexusM-<version>-windows-x64.zip` from **Assets** and extract it befor
 ## What you need
 
 - A 64-bit Windows PC.
-- A Nexus Mods account. If browser sign-in is unavailable, use a personal API key. Free accounts can download through the normal Nexus website steps and countdown.
+- A Nexus Mods account and your personal API key. Free accounts can download through the normal Nexus website steps and countdown.
 - [.NET Framework 4.8](https://dotnet.microsoft.com/en-us/download/dotnet-framework/net48) or a compatible newer version, and [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/). Install these if the app asks for them.
 
 ## Quick start
 
 1. **Open the app.** Run `NexusM.exe` from the app folder (`dist\NexusM.exe` when built from source). Keep its DLLs, configuration file, and `ui` folder beside it. If you only have source code, see [Build from source](#build-from-source).
-2. **Connect your account.** Open **Settings → Nexus connection**. When **Sign in with browser** is available, select it and approve NexusM in your default browser. If you’re already signed in to Nexus there, you can go straight to approval. You can also use **Get your Nexus API key** to open the [official Nexus API page](https://www.nexusmods.com/users/myaccount?tab=api), copy your **Personal API Key**, and select **Save & connect** after pasting it.
+2. **Connect your account.** Open **Settings → Nexus connection → Get your Nexus API key**. This opens the [official Nexus API page](https://www.nexusmods.com/users/myaccount?tab=api) in your web browser. Sign in, copy your **Personal API Key**, paste it into NexusM, and select **Save & connect**.
 3. **Choose a download folder.** Under **Settings → Download location**, type a full path or select **Browse**, then **Save location**. The default is `%USERPROFILE%\Downloads\NexusM`. A custom path such as `D:\Mod Archives` is used directly.
 4. **Import your mods.** Select **Import history → Open Nexus history**. Sign in inside the Nexus window, wait for Download history to load, choose **All games** or one game, and press **Import history** in that window.
 5. **Browse your library.** NexusM loads current mod information after importing. Select a mod to see its files, overview, changelog, and requirements.
@@ -103,7 +103,7 @@ NexusM stores app data under `%LOCALAPPDATA%\NexusM`. Paste that path into File 
 
 | Location | Contents |
 | --- | --- |
-| `api-key.bin` | Your personal or browser-issued API key, encrypted with Windows DPAPI for the current Windows account. |
+| `api-key.bin` | Your API key, encrypted with Windows DPAPI for the current Windows account. |
 | `state.json` | Your local library, settings, and download records. This file is not encrypted. |
 | `state.json.bak` | The previous saved state, used to recover an unreadable state file. Unreadable originals are preserved separately for recovery. |
 | `WebView` | Embedded browser data, including the Nexus website sign-in session. |
@@ -128,8 +128,6 @@ The saved API key is not sent back to the app's UI or included in library backup
 Website changes can affect history import and free-download automation. **Open in browser** lets you continue on Nexus. Requirements and installation instructions come from mod authors; read the mod page and pinned posts when something is unclear.
 
 ## Build from source
-
-**Browser sign-in configuration.** Set `NexusSsoSlug` in [src/NexusM.exe.config](src/NexusM.exe.config) to the application slug assigned to NexusM and rebuild. Nexus Mods enables browser approval by registering each application. [Nexus Mods registration process](https://help.nexusmods.com/article/114-api-acceptable-use-policy)
 
 From the project folder, run this in Windows PowerShell:
 

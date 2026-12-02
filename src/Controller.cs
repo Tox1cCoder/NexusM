@@ -21,8 +21,6 @@ namespace NexusM
         private bool disposed, clearingDownloadFolder;
         private Task initializationTask, refreshTask;
         private readonly CancellationTokenSource lifetime = new CancellationTokenSource();
-        private CancellationTokenSource browserSignIn;
-        private bool browserSignInCancelled;
         private List<object> catalogue;
         private readonly Dictionary<string, CancellationTokenSource> transfers = new Dictionary<string, CancellationTokenSource>();
         private readonly Dictionary<string, object> details = new Dictionary<string, object>();
@@ -30,41 +28,38 @@ namespace NexusM
         internal Controller(MainForm form, Storage storage) { window = form; Store = storage; ResetApi(); RecoverCompletedDownloads(); }
         private void ResetApi() {
             string key = Store.ReadKey();
-            ReplaceApi(key.Length == 0 ? null : new NexusApi(key));
-        }
-        private void ReplaceApi(NexusApi next) {
             details.Clear();
             if (Api != null) Api.Dispose();
             if (downloader != null) downloader.Dispose();
-            Api = next;
+            Api = key.Length == 0 ? null : new NexusApi(key);
             downloader = Api == null ? null : new DownloadService(Api, DownloadProgress, QueueOptions());
         }
         private void RequireApi() { if (Api == null) throw new InvalidOperationException("Add your personal Nexus API key in Settings."); }
-        internal Task<object> Handle(string action, object payload) { return Handle(action, payload, lifetime.Token); }
-        private async Task<object> Handle(string action, object payload, CancellationToken token) {
+        internal async Task<object> Handle(string action, object payload) {
             var p = Data.Map(payload);
-            if (action == "getState")
-                return new Dictionary<string, object>(Data.Map(Store.PublicState())) { { "browserSignInAvailable", NexusBrowserSignIn.RegisteredSlug.Length > 0 } };
+            if (action == "getState") return Store.PublicState();
             if (action == "initialize") { await Initialize(); return Store.PublicState(); }
-            if (action == "signInWithBrowser") return await SignInWithBrowser();
-            if (action == "cancelBrowserSignIn") {
-                if (browserSignIn != null) { browserSignInCancelled = true; browserSignIn.Cancel(); }
-                return null;
-            }
             if (action == "saveSettings") {
                 if (changingSettings) throw new InvalidOperationException("Wait for the current settings change to finish.");
                 ValidateQueueSettings(p);
                 bool transportChanged = TransportSettingKeys.Any(key => p.ContainsKey(key) && Data.Num(p, key) != Data.Num(Store.Settings, key));
                 bool accountChanged = p.ContainsKey("apiKey") && !String.IsNullOrWhiteSpace(Data.Str(p, "apiKey"));
-                if (accountChanged && browserSignIn != null && token != browserSignIn.Token)
-                    throw new InvalidOperationException("Finish or cancel browser sign-in before changing your API key.");
                 if ((transportChanged || accountChanged) && (transfers.Count > 0 || pending.Count > 0)) throw new InvalidOperationException("Finish or cancel pending downloads before changing your account, concurrency, retries, or timeouts.");
                 string folder = null;
                 if (p.ContainsKey("downloadFolder")) { RequireFolderAvailable(); folder = Storage.NormalizeDownloadFolder(p["downloadFolder"]); }
                 if (p.ContainsKey("yourGamesOnly") && !(p["yourGamesOnly"] is bool)) throw new ArgumentException("Your games filter must be enabled or disabled.");
                 changingSettings = true;
                 try {
-                    if (accountChanged) await ChangeApiKey(Data.Str(p, "apiKey").Trim(), token);
+                    if (accountChanged) {
+                        string key = Data.Str(p, "apiKey").Trim();
+                        using (var candidate = new NexusApi(key)) { await candidate.ValidateAsync(); }
+                        if (initializationTask != null) await initializationTask;
+                        if (refreshTask != null) await refreshTask;
+                        if (downloadUpdatesTask != null) await downloadUpdatesTask;
+                        lifetime.Token.ThrowIfCancellationRequested();
+                        if (transfers.Count > 0) throw new InvalidOperationException("Finish or cancel active downloads before changing your API key.");
+                        Store.WriteKey(key); ResetApi(); initialized = false; initializationTask = null; await Connect();
+                    }
                     if (folder != null) { RequireFolderAvailable(); Directory.CreateDirectory(folder); Store.Settings["downloadFolder"] = folder; }
                     if (p.ContainsKey("yourGamesOnly")) Store.Settings["yourGamesOnly"] = (bool)p["yourGamesOnly"];
                     foreach (string key in TransportSettingKeys) if (p.ContainsKey(key)) Store.Settings[key] = (int)Data.Num(p, key);
@@ -244,52 +239,10 @@ namespace NexusM
             Store.State["refreshProgress"] = progress; window.Emit("refreshProgress", progress);
         }
         private async Task Connect() {
-            RequireApi();
-            ApplyAccount(await Api.ValidateAsync(lifetime.Token));
-        }
-        private void ApplyAccount(object account) {
+            RequireApi(); var account = Data.Map(await Api.ValidateAsync(lifetime.Token));
             Store.State["user"] = Data.Obj("name", Data.Str(account, "name"), "isPremium", Data.Bool(account, "is_premium"), "id", Data.Num(account, "user_id"));
             Store.State["connected"] = true; Store.State.Remove("notice");
             ResumePendingDownloads();
-        }
-        private async Task ChangeApiKey(string key, CancellationToken token) {
-            var candidate = new NexusApi(key);
-            try {
-                var account = await candidate.ValidateAsync(token);
-                if (Data.Num(account, "user_id") <= 0)
-                    throw new InvalidOperationException("Nexus didn’t return a valid account for this key.");
-                if (initializationTask != null) await initializationTask;
-                if (refreshTask != null) await refreshTask;
-                if (downloadUpdatesTask != null) await downloadUpdatesTask;
-                token.ThrowIfCancellationRequested();
-                if (HasActiveTransfers || pending.Count > 0)
-                    throw new InvalidOperationException("Finish or cancel pending downloads before changing your Nexus account.");
-                Store.WriteKey(key);
-                ReplaceApi(candidate); candidate = null;
-                initialized = false; initializationTask = null;
-                ApplyAccount(account);
-            }
-            finally { if (candidate != null) candidate.Dispose(); }
-        }
-        private async Task<object> SignInWithBrowser() {
-            string slug = NexusBrowserSignIn.RegisteredSlug;
-            if (slug.Length == 0) throw new InvalidOperationException("Browser sign-in requires a registered NexusM application slug.");
-            if (browserSignIn != null) throw new InvalidOperationException("A browser sign-in is already in progress.");
-            if (changingSettings || HasActiveTransfers || pending.Count > 0)
-                throw new InvalidOperationException("Finish or cancel pending downloads and settings changes before signing in.");
-            using (var attempt = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token)) {
-                browserSignIn = attempt; browserSignInCancelled = false;
-                attempt.CancelAfter(TimeSpan.FromMinutes(2));
-                try {
-                    string key = await NexusBrowserSignIn.RequestAsync(slug, window.OpenSafeUrl, attempt.Token);
-                    return await Handle("saveSettings", Data.Obj("apiKey", key), attempt.Token);
-                }
-                catch (OperationCanceledException) {
-                    if (browserSignInCancelled || disposed) return null;
-                    throw new InvalidOperationException("Browser sign-in timed out. Try again and approve NexusM in your browser.");
-                }
-                finally { browserSignIn = null; }
-            }
         }
         internal async Task SyncGames() {
             RequireApi();

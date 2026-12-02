@@ -4,7 +4,6 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
-using System.Net.WebSockets;
 using System.Reflection;
 using System.Text;
 using System.Threading;
@@ -32,7 +31,6 @@ namespace NexusM
                 Check("Nexus browser instructions and actions reflow without clipping in small windows", TestBrowserWindowFit);
                 Check("backup restores game and mod metadata, dates, review state, and local game ownership", TestRestore);
                 Check("mod details fetch in parallel, recover optional notes, and preserve the saved library", TestModDetails);
-                Check("browser approval pairs a fresh session with its key and supports cancellation", TestBrowserSignIn);
                 Check("successful file history survives restore independently from the queue", TestFileHistory);
                 Check("import merges newer download and reviewed dates without rollback or duplicates", TestDateMerge);
                 Check("startup repairs future download dates from file history or clears them", TestFutureDownloadDateRepair);
@@ -618,83 +616,6 @@ namespace NexusM
                     Expect(startRejected && batchRejected && incomingRejected && authorizations == 0 && traffic.Requests == 0, "A download control or incoming Nexus link bypassed the server's retry deadline.");
                     Expect(Data.Json.Serialize(storage.Downloads) == before && storage.Downloads.Count == 1, "Rejecting early retry reset its deadline, changed its log, or duplicated the saved job.");
                 });
-            }
-        }
-
-        private sealed class SignInSocket : WebSocket
-        {
-            internal string Request;
-            private readonly Queue<byte[]> messages;
-            private int offset;
-            internal SignInSocket(params string[] messages) { this.messages = new Queue<byte[]>(messages.Select(Encoding.UTF8.GetBytes)); }
-            public override WebSocketCloseStatus? CloseStatus { get { return null; } }
-            public override string CloseStatusDescription { get { return null; } }
-            public override WebSocketState State { get { return WebSocketState.Open; } }
-            public override string SubProtocol { get { return null; } }
-            public override void Abort() { }
-            public override void Dispose() { }
-            public override Task CloseAsync(WebSocketCloseStatus status, string description, CancellationToken token) { throw new NotSupportedException(); }
-            public override Task CloseOutputAsync(WebSocketCloseStatus status, string description, CancellationToken token) { throw new NotSupportedException(); }
-            public override Task SendAsync(ArraySegment<byte> buffer, WebSocketMessageType type, bool endOfMessage, CancellationToken token) {
-                token.ThrowIfCancellationRequested();
-                Request = Encoding.UTF8.GetString(buffer.Array, buffer.Offset, buffer.Count);
-                return Task.FromResult(0);
-            }
-            public override Task<WebSocketReceiveResult> ReceiveAsync(ArraySegment<byte> buffer, CancellationToken token) {
-                token.ThrowIfCancellationRequested();
-                if (messages.Count == 0) return Task.FromResult(new WebSocketReceiveResult(0, WebSocketMessageType.Close, true));
-                byte[] message = messages.Peek();
-                int count = Math.Min(Math.Min(buffer.Count, 27), message.Length - offset);
-                Array.Copy(message, offset, buffer.Array, buffer.Offset, count); offset += count;
-                bool complete = offset == message.Length;
-                if (complete) { messages.Dequeue(); offset = 0; }
-                return Task.FromResult(new WebSocketReceiveResult(count, WebSocketMessageType.Text, complete));
-            }
-        }
-
-        private static void TestBrowserSignIn()
-        {
-            WithController(NewStore("browser-sign-in-config"), delegate(Controller controller) {
-                bool registered = NexusBrowserSignIn.RegisteredSlug.Length > 0;
-                object state = controller.Handle("getState", null).GetAwaiter().GetResult();
-                Expect(Data.Bool(state, "browserSignInAvailable") == registered, "The UI capability should match the application configuration.");
-                if (!registered) {
-                    bool unavailable = false;
-                    try { controller.Handle("signInWithBrowser", Data.Obj("slug", "unregistered-fixture")).GetAwaiter().GetResult(); }
-                    catch (InvalidOperationException) { unavailable = true; }
-                    Expect(unavailable && String.IsNullOrEmpty(controller.Store.ReadKey()), "An unregistered build should reject supplied slugs before opening a connection.");
-                }
-            });
-            const string handshake = "{\"success\":true,\"data\":{\"connection_token\":\"fixture-session\"}}";
-            const string approval = "{\"success\":true,\"data\":{\"api_key\":\"fixture-browser-key\"}}";
-            string browser = null;
-            using (var socket = new SignInSocket(handshake, approval)) {
-                string key = NexusBrowserSignIn.AuthorizeAsync(socket, "nexusm-fixture", url => browser = url, CancellationToken.None).GetAwaiter().GetResult();
-                var request = Data.Json.DeserializeObject(socket.Request);
-                Guid id;
-                Expect(Guid.TryParse(Data.Str(request, "id"), out id) && id != Guid.Empty && Data.Num(request, "protocol") == 2 &&
-                    Data.Get(request, "token") == null, "SSO should open a new protocol 2 session.");
-                Expect(browser == "https://www.nexusmods.com/sso?id=" + id.ToString("D") + "&application=nexusm-fixture" &&
-                    key == "fixture-browser-key", "The consent URL and returned credential should belong to the same session.");
-            }
-            using (var socket = new SignInSocket(approval)) {
-                bool opened = false, rejected = false;
-                try { NexusBrowserSignIn.AuthorizeAsync(socket, "nexusm-fixture", url => opened = true, CancellationToken.None).GetAwaiter().GetResult(); }
-                catch (InvalidOperationException) { rejected = true; }
-                Expect(rejected && !opened, "An approval cannot replace the initial SSO handshake.");
-            }
-            using (var socket = new SignInSocket(handshake, "{\"success\":false,\"error\":\"fixture-private-server-data\"}")) {
-                bool rejected = false;
-                try { NexusBrowserSignIn.AuthorizeAsync(socket, "nexusm-fixture", url => { }, CancellationToken.None).GetAwaiter().GetResult(); }
-                catch (InvalidOperationException error) { rejected = !error.Message.Contains("fixture-private-server-data"); }
-                Expect(rejected, "An SSO error should not expose raw server fields.");
-            }
-            using (var socket = new SignInSocket(handshake, approval))
-            using (var cancellation = new CancellationTokenSource()) {
-                bool cancelled = false;
-                try { NexusBrowserSignIn.AuthorizeAsync(socket, "nexusm-fixture", url => cancellation.Cancel(), cancellation.Token).GetAwaiter().GetResult(); }
-                catch (OperationCanceledException) { cancelled = true; }
-                Expect(cancelled, "Cancelling browser sign-in should discard any pending approval.");
             }
         }
 
