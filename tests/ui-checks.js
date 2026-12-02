@@ -10,6 +10,7 @@
   let folderClearRequest = null;
   let folderSaveRequest = null;
   let queueSettingsRequest = null;
+  let browserSignInRequest = null;
   let browseFolderResult = {cancelled:true};
   let batchDownloadRequest = null;
   let downloadUpdateRequest = null;
@@ -136,6 +137,19 @@
         else if(message.action==='retryDownload'){
           requests.push(message);
           queueMicrotask(()=>window.NexusM.receive({id:message.id,ok:true,result:{}}));
+        }
+        else if(message.action==='signInWithBrowser'){
+          requests.push(message);browserSignInRequest=message;
+        }
+        else if(message.action==='cancelBrowserSignIn'){
+          requests.push(message);
+          queueMicrotask(()=>{
+            window.NexusM.receive({id:browserSignInRequest.id,ok:true,result:null});
+            window.NexusM.receive({id:message.id,ok:true,result:null});
+          });
+        }
+        else if(message.action==='initialize'){
+          requests.push(message);queueMicrotask(()=>window.NexusM.receive({id:message.id,ok:true,result:{}}));
         }
         else if(message.action==='openUrl'){
           requests.push(message);
@@ -1376,6 +1390,27 @@
         window.NexusM.navigate('settings');
         expect($('#api-key').type==='password'&&!$('#api-key').value,'The saved secret must not be sent to the UI.');
         expect($('#browse-folder-button')&&$('#clear-cache-button')&&$('#register-nxm-button'),'A required settings control is missing.');
+      });
+      await check('browser sign-in respects registration and supports cancel and approval without credentials in the UI',async()=>{
+        window.NexusM.navigate('settings');
+        const signIn=$('#browser-sign-in'),cancel=$('#cancel-browser-sign-in'),save=$('#save-key-button');
+        try{
+          window.NexusM.setState({browserSignInAvailable:false,user:null,settings:{hasApiKey:false}});
+          expect(signIn.disabled&&!save.disabled&&$('#browser-sign-in-status').textContent.includes('register'),'An unregistered build should explain browser sign-in and keep the manual key control.');
+          window.NexusM.setState({browserSignInAvailable:true});
+          expect(!signIn.disabled,'A registered build should let the user start browser sign-in.');
+          const before=requests.length;
+          signIn.click();signIn.click();
+          expect(requests.length===before+1&&Object.keys(browserSignInRequest.payload).length===0,'The UI should start one native approval without sending credentials or a URL.');
+          expect(signIn.disabled&&save.disabled&&!cancel.classList.contains('hidden'),'Waiting for consent should offer Cancel and block competing account changes.');
+          cancel.click();await settle();
+          expect(!signIn.disabled&&!save.disabled&&cancel.classList.contains('hidden')&&$('#connection-badge').textContent==='Not connected','Cancellation should return to the previous connection state.');
+          signIn.click();
+          window.NexusM.receive({id:browserSignInRequest.id,ok:true,result:{settings:{hasApiKey:true},user:{name:'Browser-approved account'}}});
+          await settle();
+          expect($('#connection-badge').textContent==='Connected'&&$('#account').textContent.includes('Browser-approved account')&&!$('#api-key').value,'Approval should update the account without exposing the issued key.');
+          expect(requests.slice(before).some(request=>request.action==='initialize'),'A successful browser approval should start normal library initialization.');
+        }finally{window.NexusM.setState({...fixture,browserSignInAvailable:false});}
       });
       await check('API key link opens the official Nexus page through the external-browser action',async()=>{
         const link=$('#get-key-button'),before=requests.filter(r=>r.action==='openUrl').length;

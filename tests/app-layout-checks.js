@@ -163,7 +163,7 @@
       await check('Settings content and actions fit',()=>{
         window.NexusM.navigate('settings');pageFits();
         for(const element of $$('#page-settings .settings-card,#page-settings .card-heading,#page-settings .card-footer,#page-settings .setting-row,#page-settings .about-facts'))fit(element,element.className);
-        for(const element of $$('#page-settings button,#page-settings input,#page-settings a'))reach(element,element.id||element.textContent.trim());
+        for(const element of $$('#page-settings button:not(#cancel-browser-sign-in.hidden),#page-settings input,#page-settings a'))reach(element,element.id||element.textContent.trim());
         window.scrollTo(0,0);
       },'settings');
       await check('Downloads retain filenames, statuses, actions, and logs',()=>{

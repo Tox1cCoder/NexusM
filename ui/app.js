@@ -26,6 +26,7 @@
   let loadingLibrary = false, refreshPromise = null;
   let downloadFolderDraft = null;
   let queueSettingsDraft = null, queueSettingsRevision = 0, queueSettingsSaving = false;
+  let browserSignInPending = false;
   const queueSettingFields = {maxParallelDownloads:['queue-parallel',2],maxDownloadRetries:['queue-retries',3],downloadTimeoutSeconds:['queue-timeout',90],retryDelaySeconds:['queue-retry-delay',2],resumeDownloadsOnStartup:['queue-resume',true]};
   let activeDownloadUpdate = null, downloadUpdateBusy = false, checkingDownloadUpdates = false;
   const shownDownloadUpdates = new Set();
@@ -46,7 +47,7 @@
     if (!bridge) return Promise.reject(new Error('Open NexusM.exe to connect to Nexus and use local files.'));
     const id = String(++sequence);
     return new Promise((resolve,reject) => {
-      const timer = setTimeout(() => { pending.delete(id); reject(new Error('This request is taking longer than expected. Please try again.')); }, ['refresh','initialize','importData','startBatchDownload','checkDownloadUpdates'].includes(action) ? 180000 : 90000);
+      const timer = setTimeout(() => { pending.delete(id); reject(new Error('This request is taking longer than expected. Please try again.')); }, ['refresh','initialize','importData','startBatchDownload','checkDownloadUpdates','signInWithBrowser'].includes(action) ? 180000 : 90000);
       pending.set(id,{resolve,reject,timer});
       bridge.postMessage({id,action,payload});
     });
@@ -137,7 +138,7 @@
     const gamesChanged=nextGames!==gamesSignature;
     const nextLibrary=JSON.stringify([nextGames,state.settings.yourGamesOnly,state.mods.map(mod=>[modDomain(mod),modId(mod),mod.name,mod.version,mod.author,mod.uploaded_by,picture(mod),timestamp(updated(mod)),timestamp(downloaded(mod)),needsReview(mod)])]);
     const libraryChanged=nextLibrary!==librarySignature;
-    const nextDownloads=JSON.stringify([state.downloads,state.downloadUpdates,state.settings.resumeDownloadsOnStartup!==false]),nextSettings=JSON.stringify([state.settings,state.user,state.clearingDownloadFolder]);
+    const nextDownloads=JSON.stringify([state.downloads,state.downloadUpdates,state.settings.resumeDownloadsOnStartup!==false]),nextSettings=JSON.stringify([state.settings,state.user,state.clearingDownloadFolder,state.browserSignInAvailable]);
     reconcileBatchSelection();
     if(libraryChanged){
       librarySignature=nextLibrary;gamesSignature=nextGames;
@@ -531,6 +532,7 @@
     const connected=!!(state.user || state.settings.hasApiKey);
     $('#connection-badge').textContent=state.user?'Connected':state.settings.hasApiKey?'Key saved':'Not connected';$('#connection-badge').classList.toggle('current',!!state.user);
     $('#api-key').placeholder=connected?'A key is saved. Paste here to replace it.':'Paste a personal Nexus API key';
+    renderBrowserSignIn();
     $('#download-folder').value=downloadFolderDraft??state.settings.downloadFolder??'';
     for(const [key,[id,fallback]] of Object.entries(queueSettingFields)){
       const input=$(`#${id}`),value=queueSettingsDraft?.[key]??state.settings[key]??fallback;
@@ -538,6 +540,29 @@
     }
     if($('#cache-size'))$('#cache-size').textContent=state.settings.cacheSizeMB!=null?`${Number(state.settings.cacheSizeMB).toFixed(1)} MB cached. Images can be fetched again.`:'Images can be fetched again when you open the app.';
     renderDownloadControls();
+  }
+  function renderBrowserSignIn(){
+    const available=state.browserSignInAvailable===true;
+    const button=$('#browser-sign-in'),manual=$('#save-key-button');
+    button.disabled=!available||browserSignInPending||manual.classList.contains('busy');
+    button.setAttribute('aria-busy',String(browserSignInPending));
+    $('#cancel-browser-sign-in').classList.toggle('hidden',!browserSignInPending);
+    manual.disabled=browserSignInPending||manual.classList.contains('busy');
+    $('#browser-sign-in-status').textContent=browserSignInPending?'Approve NexusM in your browser to finish signing in.':available?'Uses your existing Nexus sign-in in your default browser.':'Browser sign-in requires Nexus Mods to register NexusM. You can connect with a personal API key below.';
+  }
+  async function signInWithBrowser(){
+    if(browserSignInPending||state.browserSignInAvailable!==true)return;
+    browserSignInPending=true;renderBrowserSignIn();
+    let connected=false;
+    try{const result=await rpc('signInWithBrowser');if(result){consume(result);connected=true;}}
+    catch(error){toast(error.message,true);}
+    finally{browserSignInPending=false;renderBrowserSignIn();}
+    if(connected)await finishAccountSetup();
+  }
+  async function finishAccountSetup(){
+    const input=$('#api-key');input.value='';input.type='password';$('#toggle-key').textContent='Show';
+    toast('Connected to Nexus Mods.');
+    await checkUpdates('initialize');
   }
   async function saveQueueSettings(event){
     event.preventDefault();
@@ -1072,8 +1097,10 @@
       'clear-downloads-button':async()=>{await run('clearDownloads',{},target);renderDownloads();},
       'clear-download-folder-button':()=>run('clearDownloadFolder',{},target),
       'your-games-only':()=>run('saveSettings',{yourGamesOnly:state.settings.yourGamesOnly===false},target),
+      'browser-sign-in':signInWithBrowser,
+      'cancel-browser-sign-in':()=>run('cancelBrowserSignIn',{},target),
       'toggle-key':()=>{const input=$('#api-key');input.type=input.type==='password'?'text':'password';target.textContent=input.type==='password'?'Show':'Hide';},
-      'save-key-button':async()=>{const apiKey=$('#api-key').value.trim();if(!apiKey){toast('Paste your personal Nexus API key first.',true);return;}const result=await run('saveSettings',{apiKey},target);if(result!==null){$('#api-key').value='';$('#api-key').type='password';$('#toggle-key').textContent='Show';toast('Connected to Nexus Mods.');await checkUpdates('initialize');}},
+      'save-key-button':async()=>{const apiKey=$('#api-key').value.trim();if(!apiKey){toast('Paste your personal Nexus API key first.',true);return;}const saving=run('saveSettings',{apiKey},target);renderBrowserSignIn();const result=await saving;renderBrowserSignIn();if(result!==null)await finishAccountSetup();},
       'browse-folder-button':async()=>{const result=await run('browseFolder',{},target);const path=typeof result==='string'?result:result?.path??result?.downloadFolder;if(typeof path==='string'){downloadFolderDraft=path;renderSettings();}},
       'save-folder-button':async()=>{const path=$('#download-folder').value;const result=await run('saveSettings',{downloadFolder:path},target,'Download location saved.');if(result!==null&&$('#download-folder').value===path){downloadFolderDraft=null;renderSettings();}},
       'clear-cache-button':()=>run('clearCache',{},target,'Image cache cleared.'),

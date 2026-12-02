@@ -182,6 +182,9 @@ select{appearance:auto;background:#25282e;border:1px solid #363941;color:#aeb4c0
 .card-heading h2{font-size:13px;font-weight:600;margin:1px 0 7px}
 .card-heading p{color:#858e9c;font-size:10px;margin:0;line-height:1.7}
 .card-heading .badge{margin-left:auto;font-size:8px}
+.browser-sign-in{border-bottom:1px solid var(--line);padding-bottom:14px;margin-bottom:16px}
+.browser-sign-in-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+#browser-sign-in:disabled[aria-busy="false"]{cursor:default}
 .card-icon{flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:7px;color:#bc956f;background:#332c27}
 .card-icon svg{width:17px;height:17px}
 .field-label{display:block;font-size:10px;color:#b7bdc7;margin-bottom:8px}
