@@ -64,7 +64,7 @@
   const fakeDetails = {
     mod:{...fixture.mods[0],summary:'Safe summary',description:'<p>Keep <strong>author instructions</strong>.</p><script>window.__uiInjected=true</script><img src="javascript:window.__uiInjected=true" onerror="window.__uiInjected=true"><a href="javascript:window.__uiInjected=true">Unsafe link</a><iframe src="https://untrusted.example"></iframe><a href="https://www.nexusmods.com/game1/mods/1">Safe link</a>'},
     files:[
-      {fileId:10,name:'Main regular',category:'MAIN',version:'2.0',size:4096,uploadedAt:1792450000,downloadedAt:1792470000,description:'[b]Clean install required[/b]'},
+      {fileId:10,name:'Main regular',category:'MAIN',version:'2.0',size:4096,uploadedAt:1792450000,downloadedAt:1792470000,description:'[b]Main installation files[/b]'},
       {fileId:11,name:'Main alternative',category:'MAIN',version:'2.0',size:8192,uploadedAt:1792450000,downloadedAt:0,description:'[url=javascript:alert(1)]Bad link[/url]'},
       {fileId:12,name:'Optional translation',category:'OPTIONAL',version:'1.1',size:2048,uploadedAt:1792400000,description:'[i]Requires the main file[/i]'}
     ],
@@ -989,6 +989,32 @@
           await window.NexusM.showMod('game1:1');
           expect($('.installation-tag').innerText.trim()==='Installation notes · 2 versions'&&$$('.installation-tag-note').length===2,'Several matching versions should share one tag.');
         }finally{fakeDetails.changelogs=original;await window.NexusM.showMod('game1:1');}
+      });
+      await check('file descriptions asking for a clean install raise the header tag and highlight the file note',async()=>{
+        const originalFiles=fakeDetails.files.map(file=>({...file})),originalLogs=fakeDetails.changelogs;
+        try{
+          fakeDetails.changelogs={'2.0':['Routine fixes']};
+          fakeDetails.files[0].description='DELETE OLD NIGHT CITY ALIVE FOLDERS BEFORE INSTALLING THIS ONE';
+          fakeDetails.files[1].description='[b]Remove the previous version[/b] before installing.';
+          fakeDetails.files.push({fileId:13,name:'Archived build',category:'OLD_VERSION',version:'1.0',size:1024,uploadedAt:1792300000,description:'Reinstall required.'});
+          await window.NexusM.showMod('game1:1');
+          const tag=$('.installation-tag');
+          expect(tag&&tag.innerText.trim()==='Installation notes · 2 files',`File descriptions must raise the installation tag; old versions must not. Found: ${tag?.innerText}`);
+          expect(tag.title.includes('File Main regular: DELETE OLD NIGHT CITY ALIVE FOLDERS')&&$$('.installation-tag-note').length===2,'The tag must name the file and quote its note.');
+          expect($$('.file-installation-note').length===2&&$('[data-file-card="10"] .file-installation-note')&&!$('[data-file-card="13"] .file-installation-note'),'Matching current file notes must be highlighted.');
+          expect($('[data-file-card="11"] .file-installation-note strong')?.textContent==='Remove the previous version','Highlighted file notes must keep author formatting.');
+          $('[data-detail-tab="overview"]').click();
+          $('[data-review-installation]').click();
+          expect($('[data-detail-tab="files"]').getAttribute('aria-selected')==='true'&&document.activeElement===$('.file-installation-note'),'Reviewing file-only advice must open Files and focus the first highlighted note.');
+          fakeDetails.changelogs={'2.0':['Clean install required.']};
+          await window.NexusM.showMod('game1:1');
+          expect($('.installation-tag').innerText.trim()==='Installation notes · Version 2.0 · 2 files','Changelog and file advice must share one tag.');
+          $('[data-review-installation]').click();
+          expect($('[data-detail-tab="changelog"]').getAttribute('aria-selected')==='true','Mixed advice must open the changelog first.');
+          fakeDetails.files[0].description='No need to delete old folders before installing.';fakeDetails.files[1].description='Fixes';fakeDetails.changelogs={'2.0':['Routine fixes']};
+          await window.NexusM.showMod('game1:1');
+          expect(!$('.installation-tag')&&!$('.file-installation-note'),'Negated or ordinary file notes must not warn.');
+        }finally{fakeDetails.files=originalFiles;fakeDetails.changelogs=originalLogs;await window.NexusM.showMod('game1:1');}
       });
       await check('installation detection reads rendered author text across changelog formats',async()=>{
         const original=fakeDetails.changelogs;

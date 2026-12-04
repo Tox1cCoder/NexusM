@@ -805,6 +805,13 @@
   function renderDetail(){
     if(!detail)return;const mod=detail.mod,img=imageUrl(picture(mod));
     detail.changelogEntries=prepareChangelogs(detail.changelogs);
+    // File notes often carry the clean-install instruction instead of the changelog.
+    detail.fileInstructions=new Map();
+    for(const file of detail.files){
+      if(categoryName(file)==='Old versions')continue;
+      const instruction=installationInstruction(changelogText(file.description));
+      if(instruction)detail.fileInstructions.set(fileId(file),instruction);
+    }
     if(detail.download){
       const id=Number(detail.download.fileId??detail.download.file_id);
       detail.downloadedFile=id>0?detail.files.find(file=>fileId(file)===id):null;
@@ -943,15 +950,17 @@
   }
   function renderInstallationTag(){
     const entries=detail.changelogEntries.filter(entry=>entry.notes.some(note=>note.instruction));
-    if(!entries.length)return '';
-    const label=entries.length===1?`Installation note · Version ${entries[0].version}`:`Installation notes · ${entries.length} versions`;
-    const notes=entries.map(entry=>`Version ${entry.version}: ${entry.notes.find(note=>note.instruction).instruction}`);
-    const summary='Recent changelogs mention a reinstall, clean install, or removal of older files. Read the highlighted changelog before installing.';
-    return `<button class="installation-tag" data-review-installation aria-describedby="installation-tag-details" title="${esc([summary,...notes].join('\n'))}">${icon('info')}<span>${esc(label)}</span></button><span class="sr-only" id="installation-tag-details">${esc(summary)}${notes.map(note=>` <span class="installation-tag-note">${esc(note)}</span>`).join('')}</span>`;
+    const files=detail.files.filter(file=>detail.fileInstructions?.has(fileId(file)));
+    if(!entries.length&&!files.length)return '';
+    const sources=[entries.length===1?`Version ${entries[0].version}`:entries.length?`${entries.length} versions`:'',files.length?`${files.length} ${files.length===1?'file':'files'}`:''].filter(Boolean);
+    const label=`${entries.length+files.length===1?'Installation note':'Installation notes'} · ${sources.join(' · ')}`;
+    const notes=[...entries.map(entry=>`Version ${entry.version}: ${entry.notes.find(note=>note.instruction).instruction}`),...files.map(file=>`File ${file.name}: ${detail.fileInstructions.get(fileId(file))}`)];
+    const summary=`${entries.length&&files.length?'Recent changelogs and file notes':entries.length?'Recent changelogs':'File notes'} mention a reinstall, clean install, or removal of older files. Read the highlighted ${entries.length?'changelog':'file notes'} before installing.`;
+    return `<button class="installation-tag" data-review-installation="${entries.length?'changelog':'files'}" aria-describedby="installation-tag-details" title="${esc([summary,...notes].join('\n'))}">${icon('info')}<span>${esc(label)}</span></button><span class="sr-only" id="installation-tag-details">${esc(summary)}${notes.map(note=>` <span class="installation-tag-note">${esc(note)}</span>`).join('')}</span>`;
   }
   function renderFileCard(file){
-    const id=fileId(file),selected=selectedFiles.has(id),at=fileDownloadedAt(file);
-    return `<article class="file-card ${selected?'selected':''}" data-file-card="${id}" data-downloaded-at="${at}"><label class="file-card-head"><input type="checkbox" data-select-file="${id}" ${selected?'checked':''} aria-label="Select ${esc(file.name)}"><span class="file-card-title"><span class="file-title-row"><strong>${esc(file.name)}</strong><span class="file-download-flag ${at?'downloaded':''}" title="${at?'This exact file has a recorded download. Installation is manual.':'No download date is available for this exact file.'}">${fileDownloadFlag(at)}</span></span><span class="file-card-meta"><span class="version-chip">${esc(file.version||'—')}</span><span>${esc(date(file.uploadedAt??file.uploaded_timestamp??file.uploaded_time,true))}</span><span>${bytes(file.size??file.size_in_bytes??Number(file.size_kb||0)*1024)}</span><span class="file-downloaded-date ${at?'':'hidden'}">${at?`Last downloaded ${esc(date(at,true))}`:''}</span></span></span></label><div class="file-card-body"><div class="rich-text">${richText(file.description)||'<span>No file description provided.</span>'}</div><div class="file-card-actions"><button class="text-button" data-preview-file="${id}" aria-expanded="false" aria-controls="file-preview-${id}">Preview file contents</button><button class="button small file-download" data-download-file="${id}">${icon('download')}Get this file</button></div><section class="file-preview hidden" id="file-preview-${id}" aria-label="File contents of ${esc(file.name)}"></section></div></article>`;
+    const id=fileId(file),selected=selectedFiles.has(id),at=fileDownloadedAt(file),instruction=detail.fileInstructions?.get(id);
+    return `<article class="file-card ${selected?'selected':''}" data-file-card="${id}" data-downloaded-at="${at}"><label class="file-card-head"><input type="checkbox" data-select-file="${id}" ${selected?'checked':''} aria-label="Select ${esc(file.name)}"><span class="file-card-title"><span class="file-title-row"><strong>${esc(file.name)}</strong><span class="file-download-flag ${at?'downloaded':''}" title="${at?'This exact file has a recorded download. Installation is manual.':'No download date is available for this exact file.'}">${fileDownloadFlag(at)}</span></span><span class="file-card-meta"><span class="version-chip">${esc(file.version||'—')}</span><span>${esc(date(file.uploadedAt??file.uploaded_timestamp??file.uploaded_time,true))}</span><span>${bytes(file.size??file.size_in_bytes??Number(file.size_kb||0)*1024)}</span><span class="file-downloaded-date ${at?'':'hidden'}">${at?`Last downloaded ${esc(date(at,true))}`:''}</span></span></span></label><div class="file-card-body">${instruction?`<div class="file-installation-note" tabindex="-1" title="${esc(instruction)}"><span class="file-installation-label">${icon('info')}Installation note</span><div class="rich-text">${richText(file.description)}</div></div>`:`<div class="rich-text">${richText(file.description)||'<span>No file description provided.</span>'}</div>`}<div class="file-card-actions"><button class="text-button" data-preview-file="${id}" aria-expanded="false" aria-controls="file-preview-${id}">Preview file contents</button><button class="button small file-download" data-download-file="${id}">${icon('download')}Get this file</button></div><section class="file-preview hidden" id="file-preview-${id}" aria-label="File contents of ${esc(file.name)}"></section></div></article>`;
   }
   function renderDetailTab(){
     if(!detail)return;const el=$('#detail-tab-body');if(!el)return;const mod=detail.mod;
@@ -1043,7 +1052,7 @@
       entry?.focus({preventScroll:true});entry?.scrollIntoView({block:'start'});
       return;
     }
-    if(target.hasAttribute('data-review-installation')){activateDetailTab('changelog');const note=$('.changelog-installation-note');note?.focus({preventScroll:true});note?.scrollIntoView({block:'center',inline:'nearest'});return;}
+    if(target.hasAttribute('data-review-installation')){const tab=target.dataset.reviewInstallation==='files'?'files':'changelog';activateDetailTab(tab);const note=$(tab==='files'?'.file-installation-note':'.changelog-installation-note');note?.focus({preventScroll:true});note?.scrollIntoView({block:'center',inline:'nearest'});return;}
     if(target.dataset.detailRetry){showMod(target.dataset.detailRetry,detail?.download);return;}
     if(target.hasAttribute('data-open-mod')){if(detail)openUrl(modUrl(detail.mod));return;}
     if(target.dataset.openUrl){openUrl(target.dataset.openUrl);return;}
