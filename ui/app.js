@@ -927,8 +927,10 @@
     const normalized=text.replace(/[\u2010-\u2015\u2212]/g,'-');
     const reinstall=/\b(?:re[\s-]?install(?:ation|ing|ed|s)?|un[\s-]?install(?:ation|ing|ed|s)?|(?:clean|fresh)[\s-]+install(?:ation)?)\b/;
     const removeOld=/\b(?:remov(?:e|ing)|delet(?:e|ing))\b[^!?;\n]{0,100}?\b(?:old|older|previous|prior|existing|outdated)\b[^!?;\n]{0,60}?(?:\b(?:versions?|installations?|files?|folders?|mods?|archives?)\b|\.[a-z][a-z0-9]{1,8}\b)/;
-    const removeBeforeInstall=/\b(?:remove|delete)\b[^!?;\n]{0,80}?\b(?:mods?|files?|folders?|installations?)\b[^!?;\n]{0,50}?\bbefore\b[^!?;\n]{0,30}?\b(?:updat(?:e|ing)|upgrad(?:e|ing)|install(?:ing|ation)?)\b/;
-    const actions=new RegExp([reinstall.source,removeOld.source,removeBeforeInstall.source].join('|'),'gi');
+    // Authors often name what to remove ("npcactionsfixes", Foo.reds) instead of
+    // calling it a file or folder: removal before updating, or from a game path, warns.
+    const removeNamed=/\b(?:remove|delete)\b[^!?;\n]{0,80}?(?:\bbefore\b[^!?;\n]{0,30}?\b(?:updat(?:e|ing)|upgrad(?:e|ing)|install(?:ing|ation)?)\b|\bfrom\s+(?!https?:)[^\s!?;]*[\\/])/;
+    const actions=new RegExp([reinstall.source,removeOld.source,removeNamed.source].join('|'),'gi');
     const negatedBefore=/\b(?:no(?:\s+need\s+(?:to|for))?|(?:do(?:es)?\s+not|don['’]t|doesn['’]t)(?:\s+(?:need|have)\s+to)?|need\s+not|never|without|(?:not|no\s+longer)\s+(?:necessary|required|needed)\s+to|instead\s+of|rather\s+than)(?:\s+(?:a|an|the|full|fully|complete|completely|manually|always|necessarily|do|perform))*\s*$/i;
     const negatedAfter=/^(?:\s+(?:the|this|your|old|previous|existing|mod|version|files|first|it)){0,5}\s*(?:(?:is|are|was|were|will\s+be)\s+)?(?:not\s+(?:required|necessary|needed|recommended)|no\s+longer\s+(?:required|necessary|needed)|unnecessary|(?:isn['’]t|aren['’]t)\s+(?:required|necessary|needed))/i;
     // Negation applies to its own clause; a later instruction can still warn.

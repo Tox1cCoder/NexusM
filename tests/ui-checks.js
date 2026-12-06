@@ -1043,7 +1043,9 @@
             'Do not forget to reinstall.',
             'No need to uninstall, but reinstall for the new settings.',
             '<p>Please un<b>install</b><br>the previous version.</p>',
-            'Please re&#105;nstall before upgrading.'
+            'Please re&#105;nstall before upgrading.',
+            'Remove "npcactionsfixes" from ..\\Cyberpunk 2077\\r6\\tweaks before updating.',
+            'Remove "DodgesFix.reds" from ..&#92;Cyberpunk 2077&#92;r6&#92;scripts in case you had "Enemies Dodging Fix" installed.'
           ];
           for(const note of cases){
             fakeDetails.changelogs=[{version:'1.9',changes:['Older release']},{name:'2.0',changelog:[{description:note}]}];
@@ -1068,6 +1070,7 @@
             'No need to uninstall and reinstall the mod. Do not uninstall or reinstall. No uninstall/reinstall required.',
             'Reinstallation is no longer required. Reinstalling the mod is unnecessary. Instead of reinstalling, use the updater.',
             'Updated installer and uninstaller support. Delete the cache if needed.',
+            'No need to remove anything before updating. Do not delete the config from r6\\tweaks. Removed the patch from https://example.com/a/b.',
             '<a href="https://example.com/reinstall">Release guide</a><img alt="uninstall" src="https://example.com/uninstall.png"><script>reinstall();</script>'
           ];
           fakeDetails.changelogs={'3.0':ordinary,'2.0':['Routine fixes'],'1.0':['Other fixes'],'0.9':['Reinstall the old release.']};
