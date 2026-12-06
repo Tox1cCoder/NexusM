@@ -896,6 +896,16 @@
           expect(!content.innerHTML.includes('</p><br><p>'),'HTML indentation between paragraphs must not add blank lines.');
         }finally{fakeDetails.mod.description=original;await window.NexusM.showMod('game1:1');}
       });
+      await check('character references in plain notes render as the characters they encode',async()=>{
+        const original=fakeDetails.files[0].description;
+        try{
+          fakeDetails.files[0].description='Standalone: bin&#92;version.dll + bin&#92;LoaderFix&#92;00_BG3MemFix.dll &amp; &lt;b&gt;logs&lt;/b&gt; [b]Done[/b] &#x2014; `a&#92;b`';
+          await window.NexusM.showMod('game1:1');$('[data-detail-tab="files"]').click();
+          const note=$('[data-file-card="10"] .rich-text');
+          expect(note.textContent==='Standalone: bin\\version.dll + bin\\LoaderFix\\00_BG3MemFix.dll & <b>logs</b> Done — a\\b','Encoded characters must be decoded once. Found: '+note.textContent);
+          expect(note.querySelector('strong')?.textContent==='Done'&&note.querySelector('code')?.textContent==='a\\b'&&!note.querySelector('b,em'),'Decoded markup characters must stay text while author formatting renders.');
+        }finally{fakeDetails.files[0].description=original;await window.NexusM.showMod('game1:1');}
+      });
       await check('reflowed author tables retain header relationships and safe spans',async()=>{
         const original=fakeDetails.mod.description;
         try{

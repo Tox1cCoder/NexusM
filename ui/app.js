@@ -645,7 +645,12 @@
     if(!source)return '';
     let text=String(source).replace(/\r\n?/g,'\n');
     const htmlLike=/<\/?(?:p|div|br|ul|ol|li|strong|b|em|i|u|s|img|a|span|h[1-6]|table|blockquote|pre|code|script|iframe)\b/i.test(text);
-    if(!htmlLike)text=markdownToBBCode(text);
+    if(!htmlLike){
+      // Plain notes from Nexus carry character references such as &#92; for a
+      // backslash. Decode them once here; the text is escaped again below.
+      const decoded=document.createElement('textarea');decoded.innerHTML=text.replace(/</g,'&lt;');
+      text=markdownToBBCode(decoded.value);
+    }
     const root={tag:'',children:[]},stack=[root];
     // HTML tokens are opaque here, so BBCode-looking attribute values and code
     // examples are left intact for the sanitizer below.
@@ -916,8 +921,7 @@
     for(const node of template.content.querySelectorAll('br,p,div,li,h1,h2,h3,h4,h5,h6,tr,td,th,blockquote,pre,summary')){
       const separator=node.tagName==='BR'?' ':'\n';node.before(document.createTextNode(separator));node.after(document.createTextNode(separator));
     }
-    const decoded=document.createElement('textarea');decoded.innerHTML=template.content.textContent.replace(/</g,'&lt;');
-    return decoded.value.replace(/[^\S\n]+/g,' ').trim();
+    return template.content.textContent.replace(/[^\S\n]+/g,' ').trim();
   }
   function installationInstruction(text){
     const normalized=text.replace(/[\u2010-\u2015\u2212]/g,'-');
