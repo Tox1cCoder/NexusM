@@ -390,7 +390,7 @@ namespace NexusM
                             int code = (int)response.StatusCode, retryAfter = RetryAfterSeconds(response);
                             if (retryTransient && (code == 502 || code == 503 || code == 504) && attempt < 2 && retryAfter == 0)
                             { await Task.Delay(1000 * (attempt + 1), token).ConfigureAwait(false); continue; }
-                            if (!response.IsSuccessStatusCode) throw new NexusApiException(ErrorMessage(code), code, retryAfter);
+                            if (!response.IsSuccessStatusCode) throw new NexusApiException(ErrorMessage(code, uri), code, retryAfter);
                             string text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
                             if (text.Length > 24 * 1024 * 1024) throw new NexusApiException("Nexus returned too much data for this request.", 502);
                             try { return JsonTools.Serializer().DeserializeObject(text); }
@@ -421,10 +421,24 @@ namespace NexusM
             return (int)Math.Max(0, Math.Min(Int32.MaxValue, Math.Ceiling(seconds)));
         }
 
-        private static string ErrorMessage(int code)
+        // Nexus still serves mod metadata for hidden and removed mods, with a status
+        // and blank text fields, but refuses their file lists with an empty 403.
+        public static string UnavailableModMessage(string status)
+        {
+            status = (status ?? "").Trim().ToLowerInvariant();
+            if (status.Length == 0 || status == "published") return null;
+            if (status == "hidden") return "This mod is hidden on Nexus Mods, so its files can’t be listed or downloaded. Open it on Nexus to see why it was hidden.";
+            if (status == "removed" || status == "wastebinned") return "This mod was removed from Nexus Mods. Its files can no longer be listed or downloaded.";
+            if (status == "under_moderation") return "This mod is under moderation on Nexus Mods, so its files can’t be listed or downloaded right now.";
+            return "This mod isn’t available on Nexus Mods right now (status: " + status.Replace('_', ' ') + "). Open it on Nexus for details.";
+        }
+
+        private static string ErrorMessage(int code, Uri uri)
         {
             if (code == 401) return "Nexus rejected your API key. Update it in Settings.";
-            if (code == 403) return "Nexus denied this request. Free downloads must be authorized using Download with Manager on the website; the link can expire.";
+            if (code == 403 && uri.AbsolutePath.EndsWith("/download_link.json", StringComparison.Ordinal))
+                return "Nexus denied this request. Free downloads must be authorized using Download with Manager on the website; the link can expire.";
+            if (code == 403) return "Nexus denied access to this mod or file. It may be hidden, removed, or restricted; open it on Nexus to check.";
             if (code == 404) return "This game, mod, or file is no longer available on Nexus Mods.";
             if (code == 429) return "Nexus API rate limit reached. Wait before checking again.";
             if (code == 410) return "This Nexus file or download link has expired or was removed.";

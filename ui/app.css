@@ -221,6 +221,7 @@ select{appearance:auto;background:#25282e;border:1px solid #363941;color:#aeb4c0
 .detail-tabs button.active{color:#f2ac78;border-bottom-color:var(--orange)}
 .detail-tab-content{padding:22px 27px 30px}
 .detail-tab-content h3{font-size:13px;font-weight:600;margin:0 0 13px}
+.detail-error-actions{display:flex;flex-wrap:wrap;gap:8px}
 .detail-summary{font-size:12px;line-height:1.9;color:#c4cbd6;margin:0 0 21px}
 .rich-text{font-size:11px;line-height:1.95;overflow-wrap:anywhere;color:#aab5c5}
 .rich-text img{max-width:100%;height:auto;border-radius:4px}

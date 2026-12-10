@@ -1126,6 +1126,7 @@
           detailError='Nexus is offline.';
           sourceButton('old-file').click();await settle();
           expect(requests.at(-1).payload.modId===10&&$('.downloaded-file').textContent.includes('Version v1.9')&&$('#detail-content').textContent.includes(detailError),'An offline download outside the library should show its saved version and allow a retry.');
+          expect($('#detail-content [data-open-mod]')?.textContent.includes('Open on Nexus'),'A mod that could not load should offer its Nexus page, where hidden or removed mods explain why.');
           detailError='';
           $('[data-detail-retry]').click();await settle();
           expect($('.downloaded-file-note').textContent.includes('missing')&&!$('.downloaded-file [data-file-card]'),'A missing file should keep its saved details without substituting another archive.');

@@ -799,7 +799,7 @@
       renderDetail();
     }catch(error){
       if(token!==detailToken)return;
-      $('#detail-content').innerHTML=`<div class="detail-tab-content">${download?renderDownloadedFile(null,false):''}<h3>Couldn’t load this mod</h3><p class="subtle-empty">${esc(error.message)}</p><button class="button" data-detail-retry="${esc(key)}">Try again</button></div>`;
+      $('#detail-content').innerHTML=`<div class="detail-tab-content">${download?renderDownloadedFile(null,false):''}<h3>Couldn’t load this mod</h3><p class="subtle-empty">${esc(error.message)}</p><div class="detail-error-actions"><button class="button" data-detail-retry="${esc(key)}">Try again</button><button class="button" data-open-mod="true">Open on Nexus ${icon('arrow')}</button></div></div>`;
     }
     if(download&&document.activeElement===$('#detail-close')){
       const summary=$('.downloaded-file');

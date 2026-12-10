@@ -303,7 +303,11 @@ namespace NexusM
         private Dictionary<string, object> FindMod(string domain, long id) { return Store.Mods.Select(Data.Map).FirstOrDefault(x => Data.Str(x, "gameDomain") == domain && Data.Num(x, "modId") == id); }
         private Dictionary<string, object> NormalizeMod(string domain, long id, object raw, Dictionary<string, object> old) {
             var result = old ?? Data.Obj("gameDomain", domain, "modId", id);
-            foreach (var pair in new[] { new[] {"name", "name"}, new[] {"summary", "summary"}, new[] {"version", "version"}, new[] {"author", "author"}, new[] {"pictureUrl", "picture_url"} }) result[pair[0]] = Data.Str(raw, pair[1]);
+            // Hidden and removed mods come back without name, summary, or picture; keep what was saved.
+            foreach (var pair in new[] { new[] {"name", "name"}, new[] {"summary", "summary"}, new[] {"version", "version"}, new[] {"author", "author"}, new[] {"pictureUrl", "picture_url"} }) {
+                string value = Data.Str(raw, pair[1]);
+                if (!String.IsNullOrWhiteSpace(value) || !result.ContainsKey(pair[0])) result[pair[0]] = value;
+            }
             result["updatedAt"] = Data.Num(raw, "updated_timestamp");
             result["uid"] = Data.Num(raw, "uid");
             if (Data.Num(result, "updatedAt") == 0) result["updatedAt"] = Data.Timestamp(Data.Get(raw, "updated_time"));
@@ -412,6 +416,8 @@ namespace NexusM
             try { await Task.WhenAll(modTask, filesTask, changelogTask, requirementsTask); }
             catch { /* Read each outcome below so optional failures do not hide the files. */ }
             var rawMod = await modTask;
+            string unavailable = NexusApi.UnavailableModMessage(Data.Str(rawMod, "status"));
+            if (unavailable != null) throw new NexusApiException(unavailable, 403);
             var rawFiles = await filesTask;
             token.ThrowIfCancellationRequested();
             if (api != Api) throw new InvalidOperationException("The Nexus connection changed. Open the mod again to load its details.");

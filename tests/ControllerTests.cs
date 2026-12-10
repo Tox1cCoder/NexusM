@@ -31,6 +31,7 @@ namespace NexusM
                 Check("Nexus browser instructions and actions reflow without clipping in small windows", TestBrowserWindowFit);
                 Check("backup restores game and mod metadata, dates, review state, and local game ownership", TestRestore);
                 Check("mod details fetch in parallel, recover optional notes, and preserve the saved library", TestModDetails);
+                Check("hidden and removed mods explain their status instead of a download authorization error", TestHiddenModDetails);
                 Check("successful file history survives restore independently from the queue", TestFileHistory);
                 Check("import merges newer download and reviewed dates without rollback or duplicates", TestDateMerge);
                 Check("startup repairs future download dates from file history or clears them", TestFutureDownloadDateRepair);
@@ -684,6 +685,54 @@ namespace NexusM
                 object cached = CompleteDetails(controller.Handle("getModDetails", request));
                 Expect(Object.ReferenceEquals(cached, second) && traffic.Mods == 2, "A successfully loaded details result should be cached.");
             });
+        }
+
+        // Mirrors Nexus: metadata for a hidden mod succeeds with a status and blank text,
+        // while its file list returns an empty 403.
+        private sealed class HiddenModTraffic : HttpMessageHandler
+        {
+            internal string Status = "hidden";
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+            {
+                string path = request.RequestUri.AbsolutePath;
+                if (path.EndsWith("/mods/1.json", StringComparison.Ordinal))
+                    return Task.FromResult(DetailTraffic.Json("{\"mod_id\":1,\"game_id\":7,\"version\":\"1.0\",\"author\":\"Fixture author\",\"status\":\"" + Status + "\",\"available\":false}"));
+                if (path == "/v2/graphql") return Task.FromResult(DetailTraffic.Json("{\"data\":{\"mod\":null}}"));
+                return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.Forbidden) { Content = new StringContent("") });
+            }
+        }
+
+        private static void TestHiddenModDetails()
+        {
+            var storage = NewStore("hidden-mod-details");
+            storage.Mods.Add(Data.Obj("gameDomain", "fixturegame", "modId", 1, "name", "Saved mod", "summary", "Saved summary"));
+            WithController(storage, delegate(Controller controller) {
+                controller.Api = new NexusApi("fixture-only-key"); var traffic = new HiddenModTraffic();
+                var client = typeof(NexusApi).GetField("client", BindingFlags.Instance | BindingFlags.NonPublic);
+                ((HttpClient)client.GetValue(controller.Api)).Dispose(); client.SetValue(controller.Api, new HttpClient(traffic));
+                var request = Data.Obj("gameDomain", "fixturegame", "modId", 1);
+                foreach (var expected in new[] { new[] { "hidden", "hidden on Nexus Mods" }, new[] { "removed", "removed from Nexus Mods" } }) {
+                    traffic.Status = expected[0]; string message = null;
+                    try { CompleteDetails(controller.Handle("getModDetails", request)); } catch (NexusApiException error) { message = error.Message; }
+                    Expect(message != null && message.Contains(expected[1]) && !message.Contains("Download with Manager"),
+                        "A " + expected[0] + " mod should explain its status, not ask for download authorization: " + message);
+                }
+                var normalize = typeof(Controller).GetMethod("NormalizeMod", BindingFlags.Instance | BindingFlags.NonPublic);
+                var hidden = Data.Json.DeserializeObject("{\"version\":\"1.0\",\"author\":\"Fixture author\",\"status\":\"hidden\",\"available\":false}");
+                var updated = (Dictionary<string, object>)normalize.Invoke(controller, new object[] { "fixturegame", 1L, hidden, Data.Map(storage.Mods[0]) });
+                Expect(Data.Str(updated, "name") == "Saved mod" && Data.Str(updated, "summary") == "Saved summary" && !Data.Bool(updated, "available"),
+                    "Blank fields from a hidden mod must not erase its saved name or summary.");
+            });
+            using (var api = new NexusApi("fixture-only-key"))
+            {
+                var client = typeof(NexusApi).GetField("client", BindingFlags.Instance | BindingFlags.NonPublic);
+                ((HttpClient)client.GetValue(api)).Dispose(); client.SetValue(api, new HttpClient(new HiddenModTraffic()));
+                string files = null, link = null;
+                try { api.FilesAsync("fixturegame", 1).GetAwaiter().GetResult(); } catch (NexusApiException error) { files = error.Message; }
+                try { api.DownloadLinksAsync(new DownloadRequest { Domain = "fixturegame", ModId = 1, FileId = 2 }, CancellationToken.None).GetAwaiter().GetResult(); } catch (NexusApiException error) { link = error.Message; }
+                Expect(files != null && files.Contains("hidden") && !files.Contains("Download with Manager"), "A refused file list should mention hidden or removed mods: " + files);
+                Expect(link != null && link.Contains("Download with Manager"), "A refused download link should still explain download authorization: " + link);
+            }
         }
 
         private static void TestMalformedStorage()
