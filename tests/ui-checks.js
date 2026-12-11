@@ -174,6 +174,30 @@
           expect($$('.nav-item').every(button=>button.getAttribute('aria-label')&&button.title),'Collapsed navigation needs accessible names and visible hover labels.');
         }
       });
+      await check('optional downloads from Files show the queue tag without a library checkbox check',async()=>{
+        const input=$('[data-select-mod="game1:1"]'),row=input.closest('tr'),tag=row.querySelector('.batch-mod-status');
+        const optional={id:'game1:1:12',gameDomain:'game1',modId:1,fileId:12,name:'Optional patch',status:'waiting-authorization'};
+        const main={id:'game1:1:11',gameDomain:'game1',modId:1,fileId:11,name:'Main file',status:'queued'};
+        try{
+          row.click();await settle();
+          $('[data-download-file="12"]').click();await settle();
+          const request=requests.at(-1);
+          expect(request.action==='startDownload'&&request.payload.modId===1&&request.payload.fileId===12,'The Files action must ask for the exact optional archive.');
+          window.NexusM.receive({event:'state',data:{downloads:[...fixture.downloads,optional]}});
+          $('#detail-close').click();
+          expect(tag.textContent==='In download queue'&&tag.dataset.tone==='queued'&&input.disabled,'An uninspected mod must show the same active queue tag and block duplicate batch selection.');
+          expect(row.querySelector('[data-label="Status"]').textContent==='Needs review','Queueing a file must not mark the mod as reviewed.');
+          window.NexusM.receive({event:'download',data:main});
+          window.NexusM.receive({event:'download',data:{id:optional.id,status:'completed'}});
+          expect(tag.textContent==='In download queue','Another active file must keep the tag visible.');
+          window.NexusM.receive({event:'download',data:{id:main.id,status:'cancelled'}});
+          expect(tag.classList.contains('hidden')&&!input.disabled&&!input.checked,'The last terminal file event must clear the tag and restore the checkbox.');
+          expect(!requests.some(request=>request.action==='getBatchDownloadCandidates'),'The queue tag must not require a file eligibility lookup.');
+        }finally{
+          if(!$('#detail-panel').classList.contains('hidden'))$('#detail-close').click();
+          window.NexusM.setState(fixture);
+        }
+      });
       await check('library checkboxes inspect only selected mods without opening details',async()=>{
         const before=requests.filter(request=>request.action==='getBatchDownloadCandidates').length;
         const detailsBefore=requests.filter(request=>request.action==='getModDetails').length;
@@ -218,7 +242,7 @@
         window.NexusM.setState({downloads:[...fixture.downloads,{id:'game1:2:21',gameDomain:'game1',modId:2,fileId:21,name:'Optional patch',status:'completed'}]});
         expect(choiceStatus.classList.contains('hidden')&&!choices.disabled&&!choices.checked,'A finished download from the mod details must clear its earlier file-choice tag.');
         window.NexusM.setState({downloads:[...fixture.downloads,{id:'game1:2:21',gameDomain:'game1',modId:2,fileId:21,name:'Optional patch',status:'downloading',bytes:1,total:4}]});
-        expect(choiceStatus.classList.contains('hidden'),'Later downloads must not restore a cleared file check.');
+        expect(choiceStatus.textContent==='In download queue'&&choices.disabled,'A later download must show the live tag without restoring the cleared file check.');
         window.NexusM.setState({downloads:fixture.downloads});
         const recheck=requests.length;choices.click();
         expect(requests.length===recheck+1&&requests.at(-1).action==='getBatchDownloadCandidates','Selecting the mod again must recheck its current files.');

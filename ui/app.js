@@ -74,6 +74,7 @@
           renderDownloadTransfer(card,download);return;
         }
         renderDownloads();renderCounts();refreshFileDownloadFlags();
+        reconcileBatchSelection();renderBatchControls();
       }
     }
     if(msg.event==='error') toast(msg.data?.message || msg.data || 'Something went wrong.',true);
@@ -160,20 +161,18 @@
   const modKey = mod => `${modDomain(mod)}:${modId(mod)}`;
   const batchFingerprint = mod => JSON.stringify([mod.version,timestamp(updated(mod))]);
   const queuedStatuses = new Set(['queued','authorizing','retrying','downloading','waiting-authorization','awaiting-authorization','waiting','awaiting_authorization']);
-  const queuedModKeys = () => new Set(state.downloads.filter(download=>queuedStatuses.has(download.status)).map(modKey));
+  const queuedModKeys = () => new Set(state.downloads.filter(download=>queuedStatuses.has(download.status||'queued')).map(modKey));
   function reconcileBatchSelection(){
     if(!batchCandidates.size&&!selectedMods.size)return;
     const mods=new Map(state.mods.map(mod=>[modKey(mod),mod]));
     const queuedMods=queuedModKeys();
     for(const [key,candidate] of batchCandidates){
       const mod=mods.get(key);
-      // A finished download from the mod's details resolves its earlier file check.
-      if(candidate.status!=='checking'&&queuedMods.has(key))candidate.queueSeen=true;
-      if(!mod||candidate.fingerprint!==batchFingerprint(mod)||(candidate.queueSeen&&!queuedMods.has(key))||(candidate.status==='alreadyQueued'&&!state.downloads.some(download=>modKey(download)===key&&fileId(download)===Number(candidate.fileId)&&queuedStatuses.has(download.status)))){
+      if(!mod||candidate.fingerprint!==batchFingerprint(mod)||queuedMods.has(key)){
         batchCandidates.delete(key);selectedMods.delete(key);
       }
     }
-    for(const key of selectedMods)if(!mods.has(key))selectedMods.delete(key);
+    for(const key of selectedMods)if(!mods.has(key)||queuedMods.has(key))selectedMods.delete(key);
   }
   function renderBatchControls(){
     const checking=[...batchCandidates.values()].filter(candidate=>candidate.status==='checking').length;
@@ -187,17 +186,16 @@
     $('#clear-mod-selection').disabled=preparingBatch||(!selectedMods.size&&!checking);
     $('#batch-selection').classList.toggle('hidden',state.mods.length===0);
     let visibleSelected=0;
-    // Downloads started from a mod's Files tab update its checked row live.
     const queuedMods=queuedModKeys();
     for(const input of $$('[data-select-mod]')){
       const key=input.dataset.selectMod,candidate=batchCandidates.get(key),pendingCheck=candidate?.status==='checking';
-      const checked=selectedMods.has(key)||pendingCheck,disabled=preparingBatch||clearing||pendingCheck||['ineligible','alreadyQueued'].includes(candidate?.status);
+      const queued=queuedMods.has(key);
+      const checked=selectedMods.has(key)||pendingCheck,disabled=preparingBatch||clearing||pendingCheck||queued||candidate?.status==='ineligible';
       if(input.checked!==checked)input.checked=checked;if(input.disabled!==disabled)input.disabled=disabled;
       input.setAttribute('aria-busy',String(pendingCheck));
       const row=input.closest('tr');row.classList.toggle('selected-for-download',selectedMods.has(key));
-      const queued=!!candidate&&!pendingCheck&&(candidate.status==='alreadyQueued'||queuedMods.has(key));
-      const tone=pendingCheck?'checking':queued?'queued':candidate?.status==='ineligible'?'choice':candidate?.status==='failed'?'failed':'';
-      const message=pendingCheck?'Checking files…':queued?'In download queue':tone?candidate.reason||'Open to choose files':'';
+      const tone=queued?'queued':pendingCheck?'checking':candidate?.status==='ineligible'?'choice':candidate?.status==='failed'?'failed':'';
+      const message=queued?'In download queue':pendingCheck?'Checking files…':tone?candidate.reason||'Open to choose files':'';
       const status=$('.batch-mod-status',row);if(status.textContent!==message)status.textContent=message;status.classList.toggle('hidden',!message);
       if(status.dataset.tone!==tone)status.dataset.tone=tone;
       const title=message||(candidate?.eligible?`Download ${candidate.name||'the main file'}`:'Check files and select this mod for download');
@@ -217,7 +215,7 @@
   }
   async function selectModForDownload(input){
     const key=input.dataset.selectMod;
-    if(preparingBatch||state.clearingDownloadFolder){renderBatchControls();return;}
+    if(preparingBatch||state.clearingDownloadFolder||queuedModKeys().has(key)){renderBatchControls();return;}
     if(!input.checked){selectedMods.delete(key);renderBatchControls();return;}
     const mod=state.mods.find(mod=>modKey(mod)===key);if(!mod)return;
     const checking=[...batchCandidates.values()].filter(candidate=>candidate.status==='checking').length;
@@ -232,7 +230,8 @@
       const checked=result?.candidates?.find(row=>modKey(row)===key);
       if(!checked)throw new Error('The file list could not be checked. Try selecting this mod again.');
       const status=checked.status||(checked.eligible?'eligible':'ineligible');
-      batchCandidates.set(key,{...checked,status,fingerprint:candidate.fingerprint});
+      if(status==='alreadyQueued')batchCandidates.delete(key);
+      else batchCandidates.set(key,{...checked,status,fingerprint:candidate.fingerprint});
       if(checked.eligible&&status==='eligible')selectedMods.add(key);
       else if(status==='failed')toast(checked.reason||'The file list could not be checked. Try again.',true);
     }catch(error){
@@ -255,10 +254,11 @@
       for(const candidate of batch.candidates||[]){
         const key=modKey(candidate);if(!requested.has(key))continue;
         const mod=state.mods.find(mod=>modKey(mod)===key);if(!mod)continue;
-        const status=candidate.status==='queued'?'alreadyQueued':candidate.status;
-        batchCandidates.set(key,{...candidate,status,fingerprint:batchFingerprint(mod)});
+        if(['queued','alreadyQueued'].includes(candidate.status))batchCandidates.delete(key);
+        else batchCandidates.set(key,{...candidate,fingerprint:batchFingerprint(mod)});
         if(['queued','alreadyQueued','ineligible'].includes(candidate.status))selectedMods.delete(key);
       }
+      reconcileBatchSelection();
       const queued=Number(batch.queued)||0,skipped=Number(batch.skipped)||0,failed=Number(batch.failed)||0;
       toast(`${queued} ${queued===1?'mod':'mods'} added to the download queue.${skipped?` ${skipped} skipped.`:''}${failed?` ${failed} could not be queued. Select Download selected to retry.`:''}`,failed>0);
     }catch(error){toast(error.message,true);}
