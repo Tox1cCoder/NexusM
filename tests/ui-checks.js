@@ -20,6 +20,7 @@
   const fileDownloadRequests = new Map();
   let deferFileDownloads = false;
   let removeModRequest = null;
+  let markReviewedRequest = null;
   let detailError = '';
   const settle = () => new Promise(resolve => setTimeout(resolve,0));
   const check = async (name, test) => {
@@ -99,6 +100,7 @@
         else if(message.action==='getBatchDownloadCandidates'){requests.push(message);batchCandidateRequests.set(String(message.id),message);}
         else if(message.action==='startBatchDownload'){requests.push(message);batchDownloadRequest=message;}
         else if(message.action==='removeMod'){requests.push(message);removeModRequest=message;}
+        else if(message.action==='markReviewed'){requests.push(message);markReviewedRequest=message;}
         else if(['dismissDownloadUpdate','replaceDownloadUpdate','deleteDownloadUpdate'].includes(message.action)){requests.push(message);downloadUpdateRequest=message;}
         else if(message.action==='checkDownloadUpdates'){requests.push(message);downloadUpdateCheckRequest=message;}
         else if(message.action==='refresh'){requests.push(message);refreshRequest=message;}
@@ -611,6 +613,21 @@
           window.NexusM.receive({id:removeModRequest.id,ok:true,result:{mods:fixture.mods.filter(mod=>mod.modId!==1)}});removeModRequest=null;await settle();
           expect($('#detail-panel').classList.contains('hidden')&&!$('[data-mod-key="game1:1"]'),'Successful removal must close details and update the library.');
           expect($('.toasts').textContent.includes('Mod removed from your local library.'),'Confirmed removal should announce success.');
+        }finally{if(!$('#detail-panel').classList.contains('hidden'))$('#detail-close').click();window.NexusM.setState(fixture);}
+      });
+      await check('mark reviewed sends the displayed version date and labels a mod with no downloads correctly',async()=>{
+        const tracked={...fixture.mods[0],updatedAt:0,lastDownloadedAt:0,needsReview:false};
+        const mods=[tracked,...fixture.mods.slice(1)], row=()=>$('[data-mod-key="game1:1"]');
+        try{
+          window.NexusM.setState({mods});
+          expect(row().querySelector('[data-label="Status"]').textContent==='Unreviewed'&&row().querySelector('[data-label="Last downloaded"]').textContent==='Not recorded','Zero dates must be treated as missing.');
+          await window.NexusM.showMod('game1:1');
+          $('#mark-reviewed-button').click();
+          expect(markReviewedRequest?.payload.updatedAt===fakeDetails.mod.updatedAt,'Mark reviewed must send the date shown in the details, even if the library has older metadata.');
+          window.NexusM.receive({id:markReviewedRequest.id,ok:true,result:{mods:[{...tracked,reviewedAt:fakeDetails.mod.updatedAt},...mods.slice(1)]}});
+          markReviewedRequest=null;await settle();
+          expect($('#mark-reviewed-button').textContent==='Reviewed'&&$('#mark-reviewed-button').disabled,'The reviewed details must acknowledge the saved review.');
+          expect(row().querySelector('[data-label="Status"]').textContent==='Reviewed'&&row().querySelector('[data-label="Last downloaded"]').textContent==='Not recorded','A manual review must have its own status when there is no download.');
         }finally{if(!$('#detail-panel').classList.contains('hidden'))$('#detail-close').click();window.NexusM.setState(fixture);}
       });
       await check('multiple main files and optional files stay separate',async()=>{

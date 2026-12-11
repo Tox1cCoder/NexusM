@@ -36,6 +36,7 @@ namespace NexusM
                 Check("import merges newer download and reviewed dates without rollback or duplicates", TestDateMerge);
                 Check("startup repairs future download dates from file history or clears them", TestFutureDownloadDateRepair);
                 Check("successful optional downloads reconcile the mod's review status at completion and after restore", TestModDownloadReviewStatus);
+                Check("marking the version shown as reviewed preserves newer updates and the download date", TestMarkModReviewed);
                 Check("invalid imported domains and IDs are ignored, valid domains are normalized", TestInvalidImports);
                 Check("incomplete transfers recover as interrupted without corrupting finished records", TestInterruptedStartup);
                 Check("all unfinished downloads survive queues larger than the old 500-entry limit", TestLargeQueuePersistence);
@@ -304,6 +305,27 @@ namespace NexusM
             var reopened = new Storage(storage.Root);
             Expect(Data.Num(reopened.Mods.Single(), "lastDownloadedAt") == 300L && !Data.Bool(reopened.Mods.Single(), "needsReview"),
                 "Startup did not repair the stale mod status from the newest successful queue entry.");
+        }
+
+        private static void TestMarkModReviewed()
+        {
+            Storage storage = NewStore("mark-mod-reviewed");
+            var mod = Data.Obj("gameDomain", "fixturegame", "modId", 1, "updatedAt", 300L,
+                "lastDownloadedAt", 100L, "needsReview", true);
+            storage.Mods.Add(mod);
+            WithController(storage, delegate(Controller controller) {
+                var request = Data.Obj("gameDomain", "fixturegame", "modId", 1, "updatedAt", 200L);
+                controller.Handle("markReviewed", request).GetAwaiter().GetResult();
+                Expect(Data.Num(mod, "reviewedAt") == 200L && Data.Bool(mod, "needsReview"), "Reviewing the version shown cleared a newer update.");
+                request["updatedAt"] = 300L;
+                controller.Handle("markReviewed", request).GetAwaiter().GetResult();
+                Expect(Data.Num(mod, "reviewedAt") == 300L && !Data.Bool(mod, "needsReview"), "Reviewing the latest version did not clear its status.");
+                request["updatedAt"] = 200L;
+                controller.Handle("markReviewed", request).GetAwaiter().GetResult();
+                var saved = new Storage(storage.Root).Mods.Single();
+                Expect(Data.Num(saved, "reviewedAt") == 300L && Data.Num(saved, "lastDownloadedAt") == 100L && !Data.Bool(saved, "needsReview"),
+                    "Revisiting older details lowered the review date or changed unrelated download history.");
+            });
         }
 
         private static void TestInvalidImports()

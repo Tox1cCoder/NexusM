@@ -169,7 +169,15 @@ namespace NexusM
             if (action == "clearCache") { await window.ClearCache(); return Data.Obj("cleared", true); }
             if (action == "markReviewed") {
                 var mod = FindMod(Data.Str(p, "gameDomain"), Data.Num(p, "modId"));
-                if (mod != null) { mod["reviewedAt"] = Data.Now(); mod["needsReview"] = false; Store.Save(); Emit(); }
+                if (mod != null) {
+                    long reviewedUpdate = Data.Timestamp(Data.Get(p, "updatedAt"));
+                    if (reviewedUpdate <= 0 || reviewedUpdate > Data.Now() + Storage.ClockSkewSeconds)
+                        reviewedUpdate = Data.Num(mod, "updatedAt");
+                    mod["reviewedAt"] = Math.Max(Data.Num(mod, "reviewedAt"), reviewedUpdate > 0 ? reviewedUpdate : Data.Now());
+                    Storage.UpdateModReviewStatus(mod);
+                    details.Remove(Data.Str(mod, "gameDomain") + ":" + Data.Num(mod, "modId"));
+                    Store.Save(); Emit();
+                }
                 return Store.PublicState();
             }
             throw new ArgumentException("Unknown app action: " + action);

@@ -136,7 +136,7 @@
     if(excludedGame&&!state.games.some(g=>gameDomain(g)===excludedGame))excludedGame=null;
     const nextGames=JSON.stringify(state.games);
     const gamesChanged=nextGames!==gamesSignature;
-    const nextLibrary=JSON.stringify([nextGames,state.settings.yourGamesOnly,state.mods.map(mod=>[modDomain(mod),modId(mod),mod.name,mod.version,mod.author,mod.uploaded_by,picture(mod),timestamp(updated(mod)),timestamp(downloaded(mod)),needsReview(mod)])]);
+    const nextLibrary=JSON.stringify([nextGames,state.settings.yourGamesOnly,state.mods.map(mod=>[modDomain(mod),modId(mod),mod.name,mod.version,mod.author,mod.uploaded_by,picture(mod),timestamp(updated(mod)),timestamp(downloaded(mod)),needsReview(mod),timestamp(mod.reviewedAt)>0])]);
     const libraryChanged=nextLibrary!==librarySignature;
     const nextDownloads=JSON.stringify([state.downloads,state.downloadUpdates,state.settings.resumeDownloadsOnStartup!==false]),nextSettings=JSON.stringify([state.settings,state.user,state.clearingDownloadFolder]);
     reconcileBatchSelection();
@@ -270,8 +270,12 @@
   const imageUrl = value => {try {const url=new URL(String(value));return url.protocol==='https:'||url.protocol==='http:'?url.href:'';}catch{return '';}};
   const updated = mod => mod.updatedAt ?? mod.updated_timestamp ?? mod.updated_time;
   const downloaded = mod => mod.lastDownloadedAt ?? mod.downloadedAt ?? mod.last_downloaded;
-  function timestamp(value){if(value==null||value==='')return 0;const n=Number(value);if(Number.isFinite(n)&&n>0)return n<1e12?n*1000:n;const t=Date.parse(value);return Number.isFinite(t)?t:0;}
-  function needsReview(mod){return mod.needsReview!=null?Boolean(mod.needsReview):timestamp(updated(mod))>timestamp(downloaded(mod));}
+  function timestamp(value){
+    if(value==null||value==='')return 0;
+    const number=Number(value),at=Number.isFinite(number)?number*(number<1e12?1000:1):Date.parse(value);
+    return at>0&&at<=8640000000000000?at:0;
+  }
+  function needsReview(mod){return mod.needsReview!=null?Boolean(mod.needsReview):timestamp(updated(mod))>Math.max(timestamp(downloaded(mod)),timestamp(mod.reviewedAt));}
   function date(value,withTime=false){const t=timestamp(value);if(!t)return 'Not recorded';return (withTime?dateTimeFormatter:dateFormatter).format(t);}
   function dateCell(value){const t=timestamp(value);if(!t)return '<span class="muted">Not recorded</span>';if(dateCells.has(t))return dateCells.get(t);const html=`${esc(dateFormatter.format(t))}<span>${esc(timeFormatter.format(t))}</span>`;if(dateCells.size>=8192)dateCells.clear();dateCells.set(t,html);return html;}
   function bytes(n){n=Number(n);if(!Number.isFinite(n)||n<=0)return '—';if(n<1024)return `${n} B`;const units=['KB','MB','GB','TB'];let i=-1;do{n/=1024;i++;}while(n>=1024&&i<units.length-1);return `${n.toFixed(n<10?1:0)} ${units[i]}`;}
@@ -373,7 +377,7 @@
     $('#library-empty').classList.toggle('hidden',!empty);$('#mods-table-wrap').classList.toggle('hidden',empty);$('#table-footer').classList.toggle('hidden',empty);
     $('#visible-count').textContent=`${mods.length} of ${scoped.length} ${scoped.length===1?'mod':'mods'}`;
     const noResults=excludedGame?`No mods match this view while ${esc(gameName(excludedGame))} is excluded. <button class="text-button" data-clear-game-filter>Clear game filter</button>`:'No mods match this view. Try another game or search.';
-    setHtml('#mods-body',mods.map(m=>{const img=imageUrl(picture(m));const review=needsReview(m),hasDownload=!!timestamp(downloaded(m));return `<tr tabindex="0" data-mod-key="${esc(modKey(m))}" aria-label="View ${esc(m.name)}"><td class="mod-select-cell"><label class="mod-select-target"><input type="checkbox" data-select-mod="${esc(modKey(m))}" aria-label="Select ${esc(m.name)} for download" aria-describedby="batch-mod-${esc(modKey(m))}"></label></td><td><div class="mod-cell">${img?`<img class="mod-thumb" src="${esc(img)}" loading="lazy" alt="">`:`<span class="mod-thumb fallback">${esc(shortName(m.name))}</span>`}<span><strong class="mod-name" title="${esc(m.name)}">${esc(m.name)}</strong><small class="mod-game">${esc(gameName(modDomain(m)))}${m.author?` · ${esc(m.author)}`:''}</small><small class="batch-mod-status hidden" id="batch-mod-${esc(modKey(m))}"></small></span></div></td><td data-label="Version" headers="mods-version"><span class="version-chip">${esc(m.version||'—')}</span></td><td class="table-date" data-label="Last downloaded" headers="mods-downloaded">${dateCell(downloaded(m))}</td><td class="table-date" data-label="Updated" headers="mods-updated">${dateCell(updated(m))}</td><td data-label="Status" headers="mods-status"><span class="badge ${review?'update':hasDownload?'current':''}">${review?'Needs review':hasDownload?'Downloaded':'Unreviewed'}</span></td><td>${icon('chevron').replace('<svg','<svg class="row-chevron"')}</td></tr>`;}).join('') || `<tr><td colspan="7" class="no-results">${noResults}</td></tr>`);
+    setHtml('#mods-body',mods.map(m=>{const img=imageUrl(picture(m));const review=needsReview(m),hasDownload=!!timestamp(downloaded(m)),reviewed=!!timestamp(m.reviewedAt);return `<tr tabindex="0" data-mod-key="${esc(modKey(m))}" aria-label="View ${esc(m.name)}"><td class="mod-select-cell"><label class="mod-select-target"><input type="checkbox" data-select-mod="${esc(modKey(m))}" aria-label="Select ${esc(m.name)} for download" aria-describedby="batch-mod-${esc(modKey(m))}"></label></td><td><div class="mod-cell">${img?`<img class="mod-thumb" src="${esc(img)}" loading="lazy" alt="">`:`<span class="mod-thumb fallback">${esc(shortName(m.name))}</span>`}<span><strong class="mod-name" title="${esc(m.name)}">${esc(m.name)}</strong><small class="mod-game">${esc(gameName(modDomain(m)))}${m.author?` · ${esc(m.author)}`:''}</small><small class="batch-mod-status hidden" id="batch-mod-${esc(modKey(m))}"></small></span></div></td><td data-label="Version" headers="mods-version"><span class="version-chip">${esc(m.version||'—')}</span></td><td class="table-date" data-label="Last downloaded" headers="mods-downloaded">${dateCell(downloaded(m))}</td><td class="table-date" data-label="Updated" headers="mods-updated">${dateCell(updated(m))}</td><td data-label="Status" headers="mods-status"><span class="badge ${review?'update':hasDownload||reviewed?'current':''}">${review?'Needs review':hasDownload?'Downloaded':reviewed?'Reviewed':'Unreviewed'}</span></td><td>${icon('chevron').replace('<svg','<svg class="row-chevron"')}</td></tr>`;}).join('') || `<tr><td colspan="7" class="no-results">${noResults}</td></tr>`);
     renderBatchControls();
   }
   function downloadMod(download){
@@ -847,11 +851,10 @@
   function fileDownloadedAt(file){
     if(!detail)return 0;
     const domain=modDomain(detail.mod),mod=modId(detail.mod),id=fileId(file),key=`${domain}:${mod}:${id}`;
-    const recordedTime=value=>{const number=Number(value);return Number.isFinite(number)?number>0?timestamp(number):0:Math.max(0,timestamp(value));};
-    let at=recordedTime(file.downloadedAt);
+    let at=timestamp(file.downloadedAt);
     const saved=state.fileDownloads?.[key];
-    if(saved?.status==='completed')at=Math.max(at,recordedTime(saved.downloadedAt));
-    for(const record of state.downloads)if(record.status==='completed'&&modDomain(record)===domain&&modId(record)===mod&&fileId(record)===id)at=Math.max(at,recordedTime(record.downloadedAt));
+    if(saved?.status==='completed')at=Math.max(at,timestamp(saved.downloadedAt));
+    for(const record of state.downloads)if(record.status==='completed'&&modDomain(record)===domain&&modId(record)===mod&&fileId(record)===id)at=Math.max(at,timestamp(record.downloadedAt));
     return at;
   }
   function fileDownloadFlag(at){return `${at?icon('check'):''}${at?'Downloaded':'No download recorded'}`;}
@@ -1009,6 +1012,15 @@
     renderDownloadControls();
   }
   async function downloadFile(id,button){if(!detail)return;const result=await run('startDownload',{gameDomain:modDomain(detail.mod),modId:modId(detail.mod),fileId:Number(id)},button);if(result!==null)toast('Preparing your download…');}
+  async function markModReviewed(button){
+    if(!detail)return;
+    const mod=detail.mod,token=detailToken;
+    const result=await run('markReviewed',{gameDomain:modDomain(mod),modId:modId(mod),updatedAt:updated(mod)},button);
+    const saved=result?.mods?.find(entry=>modKey(entry)===modKey(mod));
+    if(!saved)return;
+    toast(needsReview(saved)?'Review saved. A newer update still needs review.':'Marked reviewed.');
+    if(token===detailToken){button.innerHTML=`${icon('check')}Reviewed`;button.disabled=true;}
+  }
   async function downloadSelected(){
     if(!detail||fileBatch||state.clearingDownloadFolder||!selectedFiles.size)return;
     const batch={token:detailToken,gameDomain:modDomain(detail.mod),modId:modId(detail.mod),ids:[...selectedFiles]};
@@ -1093,7 +1105,7 @@
       'save-folder-button':async()=>{const path=$('#download-folder').value;const result=await run('saveSettings',{downloadFolder:path},target,'Download location saved.');if(result!==null&&$('#download-folder').value===path){downloadFolderDraft=null;renderSettings();}},
       'clear-cache-button':()=>run('clearCache',{},target,'Image cache cleared.'),
       'register-nxm-button':()=>run('registerNxm',{},target,'NexusM now handles Nexus download links on this Windows account.'),
-      'mark-reviewed-button':async()=>{if(!detail)return;const result=await run('markReviewed',{gameDomain:modDomain(detail.mod),modId:modId(detail.mod)},target);if(result!==null){detail.mod={...detail.mod,needsReview:false};toast('Marked reviewed. Your download date stays the same.');target.innerHTML=`${icon('check')}Reviewed`;target.disabled=true;}},
+      'mark-reviewed-button':()=>markModReviewed(target),
       'export-button':()=>run('exportData',{},target),
       'dialog-close':()=>$('#input-dialog').close(),'dialog-cancel':()=>$('#input-dialog').close(),
       'download-update-close':()=>actOnDownloadUpdate('dismissDownloadUpdate'),'download-update-keep':()=>actOnDownloadUpdate('dismissDownloadUpdate'),
