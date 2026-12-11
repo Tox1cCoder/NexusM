@@ -312,7 +312,7 @@ namespace NexusM
             result["uid"] = Data.Num(raw, "uid");
             if (Data.Num(result, "updatedAt") == 0) result["updatedAt"] = Data.Timestamp(Data.Get(raw, "updated_time"));
             result["url"] = "https://www.nexusmods.com/" + domain + "/mods/" + id;
-            result["needsReview"] = Data.Num(result, "updatedAt") > Math.Max(Data.Num(result, "lastDownloadedAt"), Data.Num(result, "reviewedAt"));
+            Storage.UpdateModReviewStatus(result);
             result["available"] = Data.Bool(raw, "available"); result.Remove("error");
             return result;
         }
@@ -355,9 +355,10 @@ namespace NexusM
             }
             mod["updatedAt"] = Data.Timestamp(Data.Get(raw, "updatedAt"));
             long downloadedAt = Data.Timestamp(Data.Get(raw, "viewerDownloaded"));
-            if (downloadedAt > Data.Num(mod, "lastDownloadedAt")) mod["lastDownloadedAt"] = downloadedAt;
+            if (downloadedAt <= Data.Now() + Storage.ClockSkewSeconds && downloadedAt > Data.Num(mod, "lastDownloadedAt"))
+                mod["lastDownloadedAt"] = downloadedAt;
             mod["available"] = Data.Str(raw, "status").Equals("published", StringComparison.OrdinalIgnoreCase);
-            mod["needsReview"] = Data.Num(mod, "updatedAt") > Math.Max(Data.Num(mod, "lastDownloadedAt"), Data.Num(mod, "reviewedAt"));
+            Storage.UpdateModReviewStatus(mod);
             mod["lastCheckedAt"] = Data.Now(); mod.Remove("error");
             details.Remove(Data.Str(mod, "gameDomain") + ":" + Data.Num(mod, "modId"));
         }
@@ -482,7 +483,7 @@ namespace NexusM
                 foreach (string field in new[] { "name", "author", "pictureUrl", "version", "summary" }) if (!String.IsNullOrWhiteSpace(Data.Str(entry, field))) old[field] = Data.Str(entry, field);
                 long updated = Data.Timestamp(Data.Get(entry, "updatedAt")); if (updated == 0) updated = Data.Timestamp(Data.Get(entry, "updatedUtc"));
                 if (updated > 0 && updated <= Data.Now() + Storage.ClockSkewSeconds) old["updatedAt"] = updated;
-                old["needsReview"] = Data.Num(old, "updatedAt") > Math.Max(Data.Num(old, "lastDownloadedAt"), Data.Num(old, "reviewedAt")); count++;
+                Storage.UpdateModReviewStatus(old); count++;
             }
             // The import can include games outside current favourites; keep the website favourites strip intact.
             Store.State["notice"] = "Imported " + count + " mod history entries."; Store.Save(); Emit();
@@ -506,6 +507,7 @@ namespace NexusM
                 await ImportHistory(rows);
                 foreach (var record in Data.List(Data.Get(map, "downloads"))) RestoreDownload(record);
                 foreach (var record in Data.Map(Data.Get(map, "fileDownloads")).Values) RestoreDownload(record);
+                Store.ReconcileModDownloadHistory();
                 Store.Save(); return;
             }
             var imported = new List<object>();
@@ -562,13 +564,13 @@ namespace NexusM
                 var final = Data.Map(result);
                 foreach (var pair in final) row[pair.Key] = pair.Value;
                 row["resumeOnStartup"] = false;
-                var fileHistory = Data.Map(Data.Get(Store.State, "fileDownloads")); fileHistory[id] = new Dictionary<string, object>(row); Store.State["fileDownloads"] = fileHistory;
+                RecordCompletedDownload(row);
                 CompleteDownloadReplacement(row);
                 PruneDownloadedUpdates();
-                var mod = FindMod(request.Domain, request.ModId);
-                if (mod == null) { try { await RefreshOne(request.Domain, request.ModId); mod = FindMod(request.Domain, request.ModId); } catch { } }
-                if (mod != null) { mod["lastDownloadedAt"] = Data.Now(); mod["needsReview"] = Data.Num(mod, "updatedAt") > Data.Now(); }
-                details.Remove(request.Domain + ":" + request.ModId); if (SaveQueueState(row)) DownloadService.AcknowledgeCompletion(row); Emit();
+                if (FindMod(request.Domain, request.ModId) == null) {
+                    try { await RefreshOne(request.Domain, request.ModId); RecordCompletedDownload(row); } catch { }
+                }
+                if (SaveQueueState(row)) DownloadService.AcknowledgeCompletion(row); Emit();
             } catch (OperationCanceledException) { if (!disposed) { CancelDownloadReplacement(id); SaveQueueState(row); Emit(); } }
             catch (Exception ex) { if (!disposed) { CancelDownloadReplacement(id); row["status"] = "failed"; row["resumeOnStartup"] = false; row["error"] = QueueMessage(ex.Message); row["speed"] = 0L; if (Data.Str(row, "errorCode").Length == 0) row["errorCode"] = "download_failed"; QueueEvent(row, "failed", Data.Str(row, "error")); Store.State["notice"] = Data.Str(row, "error"); SaveQueueState(row); Emit(); } }
             finally { transfers.Remove(id); cancellation.Dispose(); window.NextAuthorization(); }
@@ -599,9 +601,10 @@ namespace NexusM
                 string status = Data.Str(row, "status");
                 if (new[] { "completed", "failed", "cancelled", "canceled" }.Contains(status)) row["resumeOnStartup"] = false;
                 if (status != previous || Data.Num(row, "attempt") != attempt) QueueEvent(row, status, status == "retrying" || status == "failed" ? Data.Str(row, "error") : "Download " + status + (Data.Num(row, "attempt") > 0 ? " (attempt " + Data.Num(row, "attempt") + ")." : "."));
+                if (status == "completed") RecordCompletedDownload(row);
                 if (status == "downloading" && status == previous && Data.Num(row, "attempt") == attempt)
                     window.Emit("downloadProgress", Data.Obj("id", id, "bytes", row["bytes"], "total", row["total"], "speed", Data.Num(row, "speed")));
-                else window.Emit("download", row);
+                else if (status != "completed") window.Emit("download", row);
                 if (status != "downloading" || Data.Now() - lastQueueCheckpoint >= 5) {
                     bool previouslyFailed = queuePersistenceFailed;
                     SaveQueueState(row); lastQueueCheckpoint = Data.Now();

@@ -193,6 +193,9 @@
           window.NexusM.receive({event:'download',data:{id:main.id,status:'cancelled'}});
           expect(tag.classList.contains('hidden')&&!input.disabled&&!input.checked,'The last terminal file event must clear the tag and restore the checkbox.');
           expect(!requests.some(request=>request.action==='getBatchDownloadCandidates'),'The queue tag must not require a file eligibility lookup.');
+          window.NexusM.receive({event:'state',data:{mods:fixture.mods.map(mod=>mod.modId===1?{...mod,lastDownloadedAt:1792490000,needsReview:false}:mod)}});
+          expect($('[data-mod-key="game1:1"] [data-label="Status"]').textContent==='Downloaded','A completed optional patch must update the status in the library.');
+          expect($('#updates-count').textContent==='1','The completed mod must leave the review count.');
         }finally{
           if(!$('#detail-panel').classList.contains('hidden'))$('#detail-close').click();
           window.NexusM.setState(fixture);

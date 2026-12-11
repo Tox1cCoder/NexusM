@@ -80,7 +80,7 @@ namespace NexusM
                 else if (status == "interrupted" && !(Data.Get(row, "resumeOnStartup") is bool)) row["resumeOnStartup"] = true;
                 else if (row.ContainsKey("resumeOnStartup") && new[] { "completed", "cancelled", "canceled", "failed" }.Contains(status)) row["resumeOnStartup"] = false;
             }
-            RepairFutureDownloadDates();
+            ReconcileModDownloadHistory();
             State["connected"] = false;
             State.Remove("refreshProgress");
             State.Remove("clearingDownloadFolder");
@@ -88,28 +88,31 @@ namespace NexusM
             State.Remove("downloadReplacements");
         }
         internal const long ClockSkewSeconds = 86400;
-        // Older history imports read mod names such as "Water 2077" as 1 January 2077. The
-        // download date only ever moves forward, so replace such values with the newest
-        // recorded file download, or clear them for the next Nexus refresh to restore.
-        private void RepairFutureDownloadDates() {
+        // Restore the mod date from successful file records, including when an older
+        // history import saved a future date by reading a year from the mod name.
+        internal void ReconcileModDownloadHistory() {
             long limit = Data.Now() + ClockSkewSeconds;
             var recorded = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
-            var sources = Downloads.Where(row => Data.Str(row, "status") == "completed").Concat(Data.Map(Data.Get(State, "fileDownloads")).Values);
-            foreach (var row in sources) {
+            var sources = Downloads.Concat(Data.Map(Data.Get(State, "fileDownloads")).Values);
+            foreach (var row in sources.Where(row => Data.Str(row, "status") == "completed")) {
                 long at = Data.Num(row, "downloadedAt");
-                if (at <= 0 || at > limit) continue;
-                string key = Data.Str(row, "gameDomain").ToLowerInvariant() + ":" + Data.Num(row, "modId");
+                long modId = Data.Num(row, "modId");
+                string domain = Data.Str(row, "gameDomain");
+                if (at <= 0 || at > limit || modId <= 0 || Data.Num(row, "fileId") <= 0 || domain.Length == 0) continue;
+                string key = domain + ":" + modId;
                 long known; if (!recorded.TryGetValue(key, out known) || at > known) recorded[key] = at;
             }
-            foreach (var entry in Mods) {
-                var mod = entry as Dictionary<string, object>;
-                if (mod == null || Data.Num(mod, "lastDownloadedAt") <= limit) continue;
-                long fallback; recorded.TryGetValue(Data.Str(mod, "gameDomain").ToLowerInvariant() + ":" + Data.Num(mod, "modId"), out fallback);
-                // The future date hid every update, so recompute the flag; the next refresh
-                // replaces a cleared date with Nexus's own record of the download.
-                if (fallback > 0) mod["lastDownloadedAt"] = fallback; else mod.Remove("lastDownloadedAt");
-                mod["needsReview"] = Data.Num(mod, "updatedAt") > Math.Max(fallback, Data.Num(mod, "reviewedAt"));
+            foreach (var mod in Mods.OfType<Dictionary<string, object>>()) {
+                long known = Data.Num(mod, "lastDownloadedAt");
+                if (known > limit) { mod.Remove("lastDownloadedAt"); known = 0; }
+                long latest;
+                if (recorded.TryGetValue(Data.Str(mod, "gameDomain") + ":" + Data.Num(mod, "modId"), out latest) && latest > known)
+                    mod["lastDownloadedAt"] = latest;
+                UpdateModReviewStatus(mod);
             }
+        }
+        internal static void UpdateModReviewStatus(Dictionary<string, object> mod) {
+            mod["needsReview"] = Data.Num(mod, "updatedAt") > Math.Max(Data.Num(mod, "lastDownloadedAt"), Data.Num(mod, "reviewedAt"));
         }
         private static Dictionary<string, object> ReadState(string path) {
             try { return Data.Json.DeserializeObject(File.ReadAllText(path)) as Dictionary<string, object>; }

@@ -35,6 +35,7 @@ namespace NexusM
                 Check("successful file history survives restore independently from the queue", TestFileHistory);
                 Check("import merges newer download and reviewed dates without rollback or duplicates", TestDateMerge);
                 Check("startup repairs future download dates from file history or clears them", TestFutureDownloadDateRepair);
+                Check("successful optional downloads reconcile the mod's review status at completion and after restore", TestModDownloadReviewStatus);
                 Check("invalid imported domains and IDs are ignored, valid domains are normalized", TestInvalidImports);
                 Check("incomplete transfers recover as interrupted without corrupting finished records", TestInterruptedStartup);
                 Check("all unfinished downloads survive queues larger than the old 500-entry limit", TestLargeQueuePersistence);
@@ -178,7 +179,7 @@ namespace NexusM
             return Data.Obj("schemaVersion", 1,
                 "games", new[] { Data.Obj("id", 3474, "domain", "baldursgate3", "name", "Baldur's Gate 3", "imageUrl", "https://images.nexusmods.com/game.jpg", "localOnly", true) },
                 "mods", new[] {
-                    Data.Obj("gameDomain", "baldursgate3", "modId", 5508, "name", "Custom Difficulty Tweaks", "version", "2.2.3", "author", "Mod Author", "summary", "Difficulty settings", "pictureUrl", "https://images.nexusmods.com/mod.jpg", "lastDownloadedAt", 1792100000, "reviewedAt", 1792000000, "updatedAt", 1792200000),
+                    Data.Obj("gameDomain", "baldursgate3", "modId", 5508, "name", "Custom Difficulty Tweaks", "version", "2.2.3", "author", "Mod Author", "summary", "Difficulty settings", "pictureUrl", "https://images.nexusmods.com/mod.jpg", "lastDownloadedAt", 1792100000, "reviewedAt", 1792000000, "updatedAt", 1792250000),
                     Data.Obj("gameDomain", "baldursgate3", "modId", 5509, "name", "Optional Translation", "version", "2.2.1", "lastDownloadedAt", 1792100000, "reviewedAt", 1792300000, "updatedAt", 1792200000)
                 },
                 "downloads", new[] {
@@ -208,7 +209,7 @@ namespace NexusM
                 Expect(Data.Bool(game, "localOnly"), "A manually added game's localOnly flag was lost.");
                 Expect(Data.Str(mod, "name") == "Custom Difficulty Tweaks" && Data.Str(mod, "version") == "2.2.3", "Mod name/version was lost.");
                 Expect(Data.Str(mod, "author") == "Mod Author" && Data.Str(mod, "pictureUrl") == "https://images.nexusmods.com/mod.jpg", "Mod metadata was lost.");
-                Expect(Data.Num(mod, "lastDownloadedAt") == 1792100000 && Data.Num(mod, "reviewedAt") == 1792000000, "Downloaded/review dates were lost.");
+                Expect(Data.Num(mod, "lastDownloadedAt") == 1792200000 && Data.Num(mod, "reviewedAt") == 1792000000, "The exact file history or previous review date was lost.");
                 Expect(Data.Bool(mod, "needsReview"), "An update after the downloaded/reviewed date should require review.");
                 Expect(!Data.Bool(storage.Mods[1], "needsReview"), "A previously reviewed update should remain reviewed.");
                 Expect(controller.Api == null, "A metadata backup import should work offline.");
@@ -241,7 +242,7 @@ namespace NexusM
                 Import(controller, Fixture());
                 Import(controller, new[] { Data.Obj("gameDomain", "baldursgate3", "modId", 5508, "name", "Custom Difficulty Tweaks", "lastDownloadedUtc", "2026-10-01T00:00:00Z", "reviewedAt", 1791000000) });
                 Expect(storage.Mods.Count == 2, "A repeat import duplicated a mod.");
-                Expect(Data.Num(storage.Mods[0], "lastDownloadedAt") == 1792100000, "An older history import rolled the download date back.");
+                Expect(Data.Num(storage.Mods[0], "lastDownloadedAt") == 1792200000, "An older history import rolled the reconciled download date back.");
                 Expect(Data.Num(storage.Mods[0], "reviewedAt") == 1792000000, "An older backup rolled the reviewed date back.");
                 Import(controller, new[] { Data.Obj("gameDomain", "baldursgate3", "modId", 5508, "lastDownloadedUtc", "2026-10-20T12:00:00Z", "updatedUtc", "2026-10-19T00:00:00Z") });
                 Expect(Data.Num(storage.Mods[0], "lastDownloadedAt") == 1792497600, "ISO history dates were not imported.");
@@ -269,6 +270,40 @@ namespace NexusM
             Expect(Data.Num(reopened.Mods[1], "lastDownloadedAt") == 1787000000L, "A future download date was not replaced by the newest recorded file download.");
             Expect(!Data.Bool(reopened.Mods[1], "needsReview"), "Review state was not recomputed from the repaired date.");
             Expect(Data.Num(reopened.Mods[2], "lastDownloadedAt") == 1790000000L, "A valid download date was changed.");
+        }
+
+        private static void TestModDownloadReviewStatus()
+        {
+            Storage storage = NewStore("mod-download-review");
+            var mod = Data.Obj("gameDomain", "baldursgate3", "modId", 5508, "updatedAt", 200L,
+                "lastDownloadedAt", 100L, "reviewedAt", 125L, "needsReview", true);
+            storage.Mods.Add(mod);
+            WithController(storage, delegate(Controller controller) {
+                var progress = typeof(Controller).GetMethod("DownloadProgress", BindingFlags.Instance | BindingFlags.NonPublic);
+                progress.Invoke(controller, new object[] { Download(99, "failed", 225L, "Optional patch") });
+                Expect(Data.Num(mod, "lastDownloadedAt") == 100L && Data.Bool(mod, "needsReview"), "A failed optional download cleared the review status.");
+                progress.Invoke(controller, new object[] { Download(99, "completed", 225L, "Optional patch") });
+                Expect(Data.Num(mod, "lastDownloadedAt") == 225L && !Data.Bool(mod, "needsReview"), "Completing the optional file did not immediately update the mod.");
+                Expect(Data.Num(mod, "reviewedAt") == 125L, "Downloading a file changed the manual review date.");
+                var checkpoint = new Storage(storage.Root);
+                Expect(Data.Num(checkpoint.Mods.Single(), "lastDownloadedAt") == 225L &&
+                    Data.Num(Data.Get(Data.Get(checkpoint.State, "fileDownloads"), "baldursgate3:5508:99"), "downloadedAt") == 225L,
+                    "The completion checkpoint did not retain both the mod date and the exact file.");
+
+                mod["updatedAt"] = 250L;
+                progress.Invoke(controller, new object[] { Download(98, "completed", 210L, "Older file") });
+                Expect(Data.Num(mod, "lastDownloadedAt") == 225L && Data.Bool(mod, "needsReview"), "An older completion moved the date back or dismissed a newer update.");
+                Import(controller, Data.Obj("mods", new[] { mod }, "fileDownloads", Data.Obj(
+                    "baldursgate3:5508:100", Download(100, "completed", 250L, "Optional update"))));
+                Expect(Data.Num(mod, "lastDownloadedAt") == 250L && !Data.Bool(mod, "needsReview"), "Restoring completed file history left the corresponding update pending.");
+            });
+            // Emulate an older checkpoint with a queue-only completion and stale mod flag.
+            storage.Downloads.Add(Download(101, "completed", 300L, "Another patch"));
+            storage.Downloads.Add(Download(102, "cancelled", 400L, "Cancelled file"));
+            mod["updatedAt"] = 280L; mod["needsReview"] = true; storage.Save();
+            var reopened = new Storage(storage.Root);
+            Expect(Data.Num(reopened.Mods.Single(), "lastDownloadedAt") == 300L && !Data.Bool(reopened.Mods.Single(), "needsReview"),
+                "Startup did not repair the stale mod status from the newest successful queue entry.");
         }
 
         private static void TestInvalidImports()
@@ -1022,7 +1057,6 @@ namespace NexusM
             File.WriteAllText(unrelatedSidecar, "unrelated sidecar fixture"); File.WriteAllText(unrelatedPartial, "unproven partial fixture");
             string nested = Path.Combine(folder, "keep-subfolder"); Directory.CreateDirectory(nested);
             string nestedFile = Path.Combine(nested, "keep.zip"); File.WriteAllText(nestedFile, "nested fixture");
-            storage.Mods.Add(Data.Obj("gameDomain", "baldursgate3", "modId", 5508, "lastDownloadedAt", 1792100000, "reviewedAt", 1792000000, "needsReview", true));
             storage.Downloads.Add(OwnedFile(archive, 42));
             storage.Downloads.Add(Download(99, "failed", 0, "2.2.1"));
             RecordOwnedFile(storage, archive, 42);
@@ -1032,6 +1066,9 @@ namespace NexusM
             File.WriteAllText(outside, "old folder fixture"); File.WriteAllText(sameNameUnrelated, "current unrelated fixture"); RecordOwnedFile(storage, outside, 77);
             var filenameOnly = Download(66, "completed", Data.Now(), "2.2.3"); filenameOnly["path"] = ""; filenameOnly["filename"] = "manual-download.zip";
             Data.Map(storage.State["fileDownloads"])["baldursgate3:5508:66"] = filenameOnly;
+            long lastDownload = Data.Num(filenameOnly, "downloadedAt");
+            storage.Mods.Add(Data.Obj("gameDomain", "baldursgate3", "modId", 5508, "lastDownloadedAt", lastDownload,
+                "reviewedAt", 1792000000, "updatedAt", lastDownload + 1, "needsReview", true));
             string modsBefore = Data.Json.Serialize(storage.Mods), queueBefore = Data.Json.Serialize(storage.Downloads), filesBefore = Data.Json.Serialize(Data.Get(storage.State, "fileDownloads"));
             WithController(storage, delegate(Controller controller)
             {

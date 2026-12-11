@@ -86,6 +86,20 @@ namespace NexusM
             row["error"] = QueueMessage(message); row["errorCode"] = code; row["needsUser"] = false; row["speed"] = 0L;
             CancelDownloadReplacement(id); QueueEvent(row, code, message); SaveQueueState(row); Emit();
         }
+        private void RecordCompletedDownload(Dictionary<string, object> row) {
+            string id = Data.Str(row, "id"), domain = Data.Str(row, "gameDomain");
+            long modId = Data.Num(row, "modId"), downloadedAt = Data.Num(row, "downloadedAt");
+            if (downloadedAt <= 0 || downloadedAt > Data.Now() + Storage.ClockSkewSeconds) return;
+            var history = Data.Map(Data.Get(Store.State, "fileDownloads"));
+            if (downloadedAt >= Data.Num(Data.Get(history, id), "downloadedAt")) history[id] = new Dictionary<string, object>(row);
+            Store.State["fileDownloads"] = history;
+            var mod = FindMod(domain, modId);
+            if (mod != null) {
+                if (downloadedAt > Data.Num(mod, "lastDownloadedAt")) mod["lastDownloadedAt"] = downloadedAt;
+                Storage.UpdateModReviewStatus(mod);
+            }
+            details.Remove(domain + ":" + modId);
+        }
         private void RecoverCompletedDownloads() {
             foreach (var row in Store.Downloads.Select(Data.Map).Where(item => Data.Str(item, "status") == "completed" || (Data.Str(item, "status") == "interrupted" && Data.Bool(item, "resumeOnStartup"))).ToList()) {
                 string domain; long modId = Data.Num(row, "modId"), fileId = Data.Num(row, "fileId"); object completed;
@@ -101,9 +115,7 @@ namespace NexusM
                 foreach (var pair in Data.Map(completed)) row[pair.Key] = pair.Value;
                 row["resumeOnStartup"] = false;
                 QueueEvent(row, "completion_recovered", "Verified the completed archive left by the previous session; no download was repeated.");
-                var history = Data.Map(Data.Get(Store.State, "fileDownloads")); history[Data.Str(row, "id")] = new Dictionary<string, object>(row); Store.State["fileDownloads"] = history;
-                var mod = FindMod(domain, modId);
-                if (mod != null && Data.Num(row, "downloadedAt") > Data.Num(mod, "lastDownloadedAt")) { mod["lastDownloadedAt"] = Data.Num(row, "downloadedAt"); mod["needsReview"] = Data.Num(mod, "updatedAt") > Math.Max(Data.Num(mod, "lastDownloadedAt"), Data.Num(mod, "reviewedAt")); }
+                RecordCompletedDownload(row);
                 if (SaveQueueState(row)) DownloadService.AcknowledgeCompletion(row);
             }
         }
