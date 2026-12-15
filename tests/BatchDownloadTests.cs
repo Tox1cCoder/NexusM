@@ -31,6 +31,7 @@ namespace NexusM
                         await Check("batch start rechecks current file IDs and newly added choices", FreshValidation);
                         await Check("a mixed batch queues valid mods without opening full mod details and skips duplicate authorizations", MixedBatch);
                         await Check("Open Nexus reopens a pending single-file authorization without duplicating its download entry", ReopenPendingAuthorization);
+                        await Check("redownloading starts fresh in the current folder and keeps file history", Redownload);
                         await Check("overlapping batch starts and folder cleanup are blocked while preparing", BusyGuards);
                         await Check("failed authorization setup leaves a retryable failed queue entry", AuthorizationFailure);
                         await Check("closing the controller cancels file checks without queuing downloads", Cancellation);
@@ -168,6 +169,22 @@ namespace NexusM
                 Expect(Data.Num(Data.Get(result, "batch"), "queued") == 0 && fixture.Authorizations.Count == 1 && fixture.Store.Downloads.Count == 1, "A repeated batch created a duplicate authorization.");
                 object check = await fixture.Controller.Handle("getBatchDownloadCandidates", Payload(1));
                 Expect(Data.Str(Candidate(check, 1), "status") == "alreadyQueued", "A queued file was still shown as available for selection.");
+            }
+        }
+
+        private static async Task Redownload() {
+            using (var fixture = new Fixture("redownload", 1)) {
+                const string id = "fixturegame:1:10";
+                var completed = Data.Obj("id", id, "gameDomain", "fixturegame", "modId", 1, "fileId", 10, "status", "completed",
+                    "folder", Path.Combine(root, "previous"), "bytes", 500, "downloadedBytes", 500, "downloadedAt", Data.Now());
+                fixture.Store.Downloads.Add(completed);
+                fixture.Store.State["fileDownloads"] = Data.Obj(id, completed);
+                await fixture.Controller.StartBatchDownload(Mods(1), fixture.Authorize);
+                var job = fixture.Store.Downloads.Single();
+                Expect(fixture.Authorizations.Single() == id && Data.Str(job, "status") == "waiting-authorization", "The completed file did not request fresh authorization.");
+                Expect(Data.Str(job, "folder") == Data.Str(fixture.Store.Settings, "downloadFolder") && Data.Num(job, "bytes") == 0 && Data.Num(job, "downloadedBytes") == 0, "The new download inherited the old folder or progress.");
+                var history = Data.Get(Data.Get(fixture.Store.State, "fileDownloads"), id);
+                Expect(Data.Str(history, "status") == "completed" && Data.Num(history, "downloadedBytes") == 500, "Redownloading changed the previous completion record.");
             }
         }
 

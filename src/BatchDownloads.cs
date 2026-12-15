@@ -138,7 +138,9 @@ namespace NexusM
             long order = NextQueueOrder();
             queue["id"] = id; queue["gameDomain"] = domain; queue["modId"] = modId; queue["fileId"] = fileId;
             queue["name"] = Data.Str(file, "name"); queue["status"] = "waiting-authorization"; queue["authorizationMessage"] = "Preparing the Nexus free download..."; queue["needsUser"] = false;
-            queue["total"] = Data.Num(file, "size"); queue["folder"] = Data.Str(previous, "status") == "completed" ? Folder : Data.Get(queue, "folder") ?? Folder;
+            bool redownload = Data.Str(previous, "status") == "completed";
+            if (redownload) { queue["bytes"] = 0L; queue["downloadedBytes"] = 0L; }
+            queue["total"] = Data.Num(file, "size"); queue["folder"] = redownload ? Folder : Data.Get(queue, "folder") ?? Folder;
             queue["queuedAt"] = Data.Now(); queue["queueOrder"] = order; queue["resumeOnStartup"] = true; queue["speed"] = 0L; queue["retryAt"] = 0L;
             queue["attempt"] = 0L; queue["error"] = ""; queue["errorCode"] = "";
             QueueEvent(queue, "queued", "Added to the saved queue. Waiting for fresh Nexus authorization.");

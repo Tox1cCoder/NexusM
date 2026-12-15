@@ -1138,6 +1138,21 @@
         expect($('#download-count').textContent==='0'&&$('#download-count').title==='0 downloaded, 0 active, 1 entry','An interrupted entry must not count as downloaded.');
         expect($('#downloads-summary').textContent==='0 downloaded, 0 active, 1 entry','The visible summary should distinguish downloaded files from list entries.');
       });
+      await check('Redownload requests the exact completed file once',async()=>{
+        const archive={gameDomain:'game1',modId:1,status:'completed'};
+        window.NexusM.setState({downloads:[
+          {...archive,id:'game1:1:10',fileId:10},
+          {...archive,id:'game1:1:11',fileId:11},
+          {...archive,id:'legacy'},
+          {...archive,id:'active',fileId:12,status:'downloading'}
+        ]});
+        const button=$('[data-retry-download="game1:1:11"]');
+        expect(button?.textContent==='Redownload'&&$$('[data-retry-download]').length===2,'Only completed archives with file IDs should offer Redownload here.');
+        const before=requests.length;
+        button.click();button.click();await settle();
+        const retries=requests.slice(before).filter(request=>request.action==='retryDownload');
+        expect(retries.length===1&&retries[0].payload.id==='game1:1:11','Redownload must queue only the chosen archive once.');
+      });
       await check('completed downloads open the exact file and version notes inside the app',async()=>{
         const archive={gameDomain:'game1',modId:1,name:'Downloaded archive',filename:'saved-version.zip',version:'2.0',status:'completed'};
         const before=requests.length,original=fakeDetails.files[1].changelog;

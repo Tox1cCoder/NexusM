@@ -74,6 +74,10 @@ The batch checks file choices again before queuing, skips files already queued, 
 
 Select **Preview file contents** on any file card to browse its archive folders and filenames before downloading. The preview loads only when requested and keeps your selected files unchanged. Some archives have no preview available on Nexus.
 
+### Download a file again
+
+In **Downloads**, select **Redownload** on a completed entry to get the same Nexus file again. NexusM saves the new copy in your current download folder and keeps the original archive. This action requires a saved Nexus file ID. For failed, cancelled, or interrupted downloads, select **Retry** to continue in the original folder.
+
 ### Links from your normal browser
 
 NexusM captures `nxm://` links inside its own Nexus window automatically. To handle links clicked in your usual browser too, choose **Settings → Handle Nexus download links → Set NexusM as handler**. This replaces your Windows account's current `nxm://` handler, including another mod manager if one is configured.
